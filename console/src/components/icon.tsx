@@ -42,6 +42,7 @@ import {
   AltArrowLeft,
   AltArrowRight,
   MenuDots,
+  HamburgerMenu,
   Bill,
   Wallet,
   Download,
@@ -117,6 +118,8 @@ export const DeleteIcon = TrashBinMinimalistic
 export const CopyIcon = Copy
 export const RefreshIcon = Refresh
 export const MenuIcon = MenuDots
+// Opens the mobile nav drawer. Distinct from MenuIcon, which is the row-actions "⋮".
+export const NavMenuIcon = HamburgerMenu
 
 // Status / feedback
 export const SuccessIcon = CheckCircle

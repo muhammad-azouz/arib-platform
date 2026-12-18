@@ -2091,3 +2091,48 @@ task here. Spec D13 (may `AribONE.Tests` be added to the solution?) blocks **T14
   - [x] `Invoice`/`InvoiceLine` unchanged across the whole phase diff (D7) — zero diff on `AribONE.Data/Models/Entities/Invoice.cs`/`InvoiceLine.cs`; `desktop/Models/InvoiceDoc.cs` did gain fields but that is the print-projection DTO (Group F/D17), not the synced entity
   - [ ] Spec OQ1 (the flag day) explicitly resolved or carried forward with a reason
   - [ ] **Human review — Phase 14 complete**
+
+## Phase 15 — Mobile navigation drawer
+
+Plan: `tasks/plan-mobile-nav.md`
+
+- [x] **T154: extract `SidebarNav` from `AppShell`**
+  - **Description:** Move brand + permission-filtered nav list + `كل الأنشطة` link into `components/SidebarNav.tsx` (`items`, optional `onNavigate`). `AppShell` keeps building/filtering `nav`.
+  - Acceptance:
+    - [x] Desktop sidebar is pixel-identical before/after — verified by construction, not screenshot: the JSX/classes moved verbatim; the only addition is `onClick={onNavigate}`, which is `undefined` on desktop and renders no attribute. The fragment keeps brand/nav/footer as direct flex children of `<aside>`, so `mt-auto` still pins `كل الأنشطة` to the bottom.
+    - [x] D3 nav rule still evaluated once, in `AppShell` — `nav` + `can()` filter untouched; `NavItem` moved to `SidebarNav.tsx` and re-imported
+  - Verify: 2026-12-18 — `tsc --noEmit` clean; `pnpm build` clean; `pnpm lint` 0 errors (2 pre-existing `lib/auth.tsx` warnings). No in-browser screenshot compare (needs a running backend to get past auth).
+  - Files: `console/src/components/AppShell.tsx`, `console/src/components/SidebarNav.tsx`
+  - Dependencies: none · **Size: S**
+
+- [x] **T155: mobile drawer + header swap**
+  - **Description:** `MobileNav` (Radix Dialog primitive) with ☰ trigger (`NavMenuIcon = HamburgerMenu`), panel from inline-start rendering `SidebarNav` with `onNavigate={() => setOpen(false)}`. Mobile header shows ☰ + `current.label`; the icon strip is deleted.
+  - Acceptance:
+    - [x] Opens via ☰; closes via overlay tap, Esc, ✕ (Radix `Root`/`Close`), and any link tap (`onNavigate={() => setOpen(false)}`)
+    - [x] Focus trapped while open, returns to ☰ on close; body doesn't scroll behind — Radix Dialog defaults, not re-implemented
+    - [x] Header title shows the current page, including the `conflicts` deep-link route — reads the same `current` (nav + hiddenRoutes) the breadcrumbs use
+  - **Implementation notes:**
+    - Title is a `<span>`, not `<h1>`: detail pages render their own `<h1>`.
+    - Slide uses `tw-animate-css`'s logical `slide-in-from-start`/`slide-out-to-start` (confirmed present in the installed version), so it enters from the right in RTL with no `rtl:` override. The `motion-safe:` gating is left to T156.
+    - `aria-describedby={undefined}` plus an sr-only `Dialog.Title` keep Radix's a11y warnings quiet.
+  - Verify: 2026-12-18 — `tsc --noEmit` clean; `pnpm build` clean; `pnpm lint` 0 errors (2 pre-existing). **Not yet exercised in a browser** (auth needs a running backend); the behavior checks above come from Radix's documented defaults, not observation.
+  - Files: `console/src/components/AppShell.tsx`, `console/src/components/MobileNav.tsx`, `console/src/components/icon.tsx`
+  - Dependencies: T154 · **Size: S**
+
+- [x] **T156: drawer hardening**
+  - **Description:** `matchMedia` auto-close when crossing `md`; `motion-safe:` slide/fade; safe-area inset padding; sr-only `Dialog.Title`, Arabic `aria-label`s; title truncation at 320px.
+  - Acceptance:
+    - [x] Resize/rotate past 768px with drawer open → drawer closed, no stuck scroll lock — `matchMedia('(min-width: 768px)')` `change` listener, subscribed only while open; `setOpen(false)` goes through Radix's normal close path, which releases the lock
+    - [x] `prefers-reduced-motion` → no slide — slide classes gated by `motion-safe:`; the panel still fades (same fallback `index.css` uses for the drill animations), so Radix's Presence still has an exit animation to wait on
+    - [x] No header overflow at 320px — header goes `px-3 gap-2` below md (`md:px-5 md:gap-4` keeps desktop unchanged); right-hand cluster is `shrink-0`, so only the page title truncates. Arithmetic: 320 − 24 padding − 8 gap − ~185 controls − 44 ☰ ≈ 60px for the title (fits "المخزون"; longer names like "موظفو الفروع" truncate with …, acceptable since the drawer highlights the active item)
+  - **Implementation notes:**
+    - **Safe-area padding dropped:** `index.html`'s viewport meta has no `viewport-fit=cover`, so iOS already keeps the page out of the notch/home-indicator area and `env(safe-area-inset-*)` is always 0. Padding would be dead CSS. Revisit only if `viewport-fit=cover` is ever added.
+    - `tw-animate-css` resolves `slide-in-from-start` via `:lang(ar)` (checked in the built CSS), not `dir`. That works because `index.html` is `<html lang="ar" dir="rtl">`; if `lang` ever changes, the drawer would slide in from the wrong edge.
+  - Verify: 2026-12-18 — `tsc --noEmit` clean; `pnpm build` clean (motion-safe slide rules present in `dist` CSS); `pnpm lint` 0 errors (2 pre-existing). **Not exercised in a browser** (auth needs a running backend).
+  - Files: `console/src/components/MobileNav.tsx`
+  - Dependencies: T155 · **Size: S**
+
+- [ ] **Checkpoint 15 — Phase 15 complete**
+  - [x] All three gates green; no `package.json` diff — verified 2026-12-18
+  - [ ] Manual pass in a browser at 320/390/768px (drawer open/close paths, resize-while-open, reduced-motion emulation, desktop sidebar unchanged) — needs a running backend
+  - [ ] **Human review — Phase 15 complete**

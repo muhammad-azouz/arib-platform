@@ -1,8 +1,8 @@
-import { NavLink, Outlet, useLocation, useParams } from 'react-router-dom'
-import { cn } from '@/lib/utils'
+import { Outlet, useLocation, useParams } from 'react-router-dom'
 import { useBundle, useTenantEvents } from '@/lib/hooks'
 import { can, PERM, useScope } from '@/lib/perm'
-import { Brand } from '@/components/Brand'
+import { SidebarNav, type NavItem } from '@/components/SidebarNav'
+import { MobileNav } from '@/components/MobileNav'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { AccountMenu } from '@/components/AccountMenu'
 import { NotificationsBell } from '@/components/NotificationsBell'
@@ -22,22 +22,7 @@ import {
   ReportsIcon,
   DownloadIcon,
   SettingsIcon,
-  TenantIcon,
-  type IconComponent,
 } from '@/components/icon'
-
-interface NavItem {
-  to: string
-  label: string
-  icon: IconComponent
-  end?: boolean
-  // The D3 `view` code gating this section's nav entry. Absent means always
-  // visible (spec D3: نظرة عامة/تنزيل التطبيق/الإعدادات need no code, and
-  // النشاط التجاري has no `view` code at all — company.manage gates only
-  // the edit form (T115), never the page, so a member without it still
-  // reaches the read-only company profile).
-  code?: string
-}
 
 export function AppShell() {
   const { tenantId } = useParams<'tenantId'>()
@@ -111,67 +96,20 @@ export function AppShell() {
     <div className="flex h-screen overflow-hidden">
       {/* Sidebar (right side in RTL) */}
       <aside className="hidden h-full w-64 shrink-0 flex-col overflow-y-auto border-e border-border bg-card/50 p-4 md:flex">
-        <Brand className="px-2 py-3 w-25 h-10" />
-
-        <nav className="mt-6 flex flex-col gap-1">
-          {nav.map(({ to, label, icon: IconCmp, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              className={({ isActive }) =>
-                cn(
-                  'group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
-                  isActive
-                    ? 'bg-primary/10 text-primary'
-                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  <IconCmp className="size-5" />
-                  {label}
-                  {isActive && (
-                    <span className="ms-auto h-4 w-1 rounded-full bg-primary" />
-                  )}
-                </>
-              )}
-            </NavLink>
-          ))}
-        </nav>
-
-        <NavLink
-          to="/tenants"
-          className="mt-auto flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <TenantIcon className="size-5" />
-          كل الأنشطة
-        </NavLink>
+        <SidebarNav items={nav} />
       </aside>
 
       {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-background/80 px-5 backdrop-blur-md">
-          {/* mobile nav */}
-          <nav className="flex items-center gap-1 md:hidden">
-            {nav.map(({ to, label, icon: IconCmp, end }) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={end}
-                aria-label={label}
-                className={({ isActive }) =>
-                  cn(
-                    'flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs',
-                    isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground',
-                  )
-                }
-              >
-                <IconCmp className="size-5" />
-              </NavLink>
-            ))}
-          </nav>
+        <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-background/80 px-3 backdrop-blur-md md:gap-4 md:px-5">
+          {/* Mobile: ☰ opens the sidebar as a drawer, and the current page's
+              name stands in for the breadcrumbs. */}
+          <div className="flex min-w-0 items-center gap-2 md:hidden">
+            <MobileNav items={nav} />
+            <span className="truncate text-sm font-semibold">
+              {current?.label ?? 'لوحة التحكم'}
+            </span>
+          </div>
           <div className="hidden md:block">
             <Breadcrumbs
               items={[
@@ -182,7 +120,8 @@ export function AppShell() {
             />
           </div>
 
-          <div className="flex items-center gap-1">
+          {/* shrink-0: on a narrow phone the page title truncates, never these controls. */}
+          <div className="flex shrink-0 items-center gap-1">
             <CommandPalette />
             <BranchStatusIndicator />
             <NotificationsBell />
