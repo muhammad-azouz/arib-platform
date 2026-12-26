@@ -68,7 +68,10 @@ and invoices. Path 1 is migrated and retired.
 - `ReleaseEvent { SlotKey, At, By }` — backs the 3-per-slot-per-30-days limit.
 - `CatalogItem { Code, Amount (minor units), Currency, UpdatedAt }` — codes:
   `base_package`, `extra_branch`, `extra_pc`, `extra_ariblink`, `updates_year`,
-  `cloud_branch_month`, `cloud_branch_year`.
+  `cloud_branch_month`, `cloud_branch_year`. Starting prices in EGP, editable in the admin
+  panel: base 4,000; extra branch 2,000; extra PC 2,000; extra AribLink 1,000; updates year
+  1,000; cloud per branch 1,000 a month or 10,000 a year (already discounted). An item
+  whose price is empty cannot be ordered.
 - `Invoice` (generalizes `Bill`): `Number` (running), `TenantID`,
   `Lines [{ Code, Qty, UnitAmount, BranchID?, PeriodStart?, PeriodEnd? }]`,
   `Total`, `Status pending|paid|cancelled`, `Source manual_admin|gateway`,
@@ -86,6 +89,11 @@ branch's slots; `updates_year` sets `UpdatesUntil = paidAt + 12m × qty` (from p
 date, D-Pricing); `cloud_*` extends `Cloud.PaidUntil` (remaining-days charge for a
 branch added mid-period is computed when the invoice is *built*, not here).
 Marking paid in admin calls it; a gateway webhook later calls the same function.
+
+Cloud is billed for every registered branch, also one that is switched off, since the
+merchant can switch it on again at any time. An invoice that waited while branches or cloud
+were added may no longer cover them all: paying it is then refused (`branches_changed`), and
+admin cancels it and issues a new one.
 
 ### Lease v2
 
@@ -182,6 +190,12 @@ left → admin lists the tenant and confirms the deletion; nothing is deleted au
 Renewing during the grace week starts the new period on the payment date, so the grace
 days are free. The 30-day retention also applies to trial cloud that was never paid for.
 
+Decided while building it (T186): the 30 days never start before the day the client was
+migrated, so cloud that ended long ago also gets 30 days, with both warnings. A warning that
+goes out late moves the date: at least 7 days after the first and 1 day after the second.
+Without both warnings the data cannot be deleted. Clients still on the old system are not
+part of this.
+
 ### Migration (one-shot, idempotent, dry-run first)
 
 Grouped per account, because one account can hold several licenses (one per PC):
@@ -205,6 +219,28 @@ Grouped per account, because one account can hold several licenses (one per PC):
 The dry-run report lists every device admin must place, every tenant that gets a
 `PendingBranch`, and every license that goes from unlimited updates to 12 months.
 Nobody is charged or locked.
+
+Rules added while building it (T184, T185):
+
+- **Cloud**: `PaidUntil` = the latest end of the paid bills, which is how the old system
+  computes it, so the end date, the grace week and the sync state do not change by a second.
+  Yearly if that bill spans 330 days or more, else monthly. Void bills do not count. No paid
+  bill = no cloud. Every bill becomes an invoice that is already applied (void = cancelled).
+- **Trials** keep their end date, also when it has passed. Updates end with the trial. A
+  suspended trial that still has days left waits for a decision; `treat_as: trial` moves it as
+  ended.
+- **PC slots** follow the PCs in use, not the number of licenses. The report lists every
+  client where the two differ, and `pc_slots` in the decisions sets another number. A PC whose
+  own license stopped counts only if another license is free for it, as today.
+- **Who waits for a decision** and stays on the old system until then: PCs to place, several
+  tenants, a paid license with an end date, only suspended or expired licenses, a tenant
+  without a license, a suspended tenant (that stops only cloud today), branches that are all
+  switched off or have no company, and anything not understood.
+- **Invited staff** without a paid license or a tenant are left alone: a tenant of their own
+  would hide the one they were invited to.
+- `Tenant.Entitlement` is written last. A stop before it leaves the client on the old system,
+  a stop after it on the new one; the same command continues. Copied PCs are marked
+  `from_license`, and `license_migrations` records what to undo.
 
 ## Tech Stack
 

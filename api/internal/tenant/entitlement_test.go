@@ -196,7 +196,7 @@ func TestStartTrial_PlaceholderNameIsReplacedByTheCompany(t *testing.T) {
 		}
 		return tn.Tenant.Name
 	}
-	if name() != placeholderName {
+	if name() != PlaceholderName {
 		t.Fatalf("name = %q", name())
 	}
 	if _, err := s.SetCompany(ctx, owner, ids[0], CompanyInput{ID: localCompany, Name: " شركة النور "}); err != nil {

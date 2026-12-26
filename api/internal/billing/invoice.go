@@ -3,6 +3,7 @@ package billing
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,7 +45,7 @@ type Buyer struct {
 type billedBranch struct{ id, name string }
 
 // BuildInvoice prices an order into a pending invoice without storing it. It
-// adds the lines the order implies: cloud is billed per open branch, and a
+// adds the lines the order implies: cloud is billed per branch, and a
 // branch added while a paid cloud period runs is charged for the days left in it.
 func BuildInvoice(order []OrderLine, prices []model.CatalogItem, b Buyer, now time.Time) (*model.Invoice, error) {
 	if b.Tenant.Entitlement == nil {
@@ -68,8 +69,10 @@ func BuildInvoice(order []OrderLine, prices []model.CatalogItem, b Buyer, now ti
 	for _, br := range b.Branches {
 		if br.Status == model.BranchActive {
 			open[br.ID] = br.Name
-			billed = append(billed, billedBranch{br.ID, br.Name})
 		}
+		// Also one that is switched off: the merchant can switch it on again at
+		// any time, and cloud then works in it.
+		billed = append(billed, billedBranch{br.ID, br.Name})
 	}
 	if ent.PendingBranch != nil {
 		billed = append(billed, billedBranch{})
@@ -126,7 +129,7 @@ func BuildInvoice(order []OrderLine, prices []model.CatalogItem, b Buyer, now ti
 	if cloud != nil {
 		billed = append(billed, added...)
 		if len(billed) == 0 {
-			return nil, fmt.Errorf("%w: cloud needs at least one open branch", ErrInvalidLine)
+			return nil, fmt.Errorf("%w: cloud needs at least one branch", ErrInvalidLine)
 		}
 		for _, br := range billed {
 			line := *cloud
@@ -135,6 +138,43 @@ func BuildInvoice(order []OrderLine, prices []model.CatalogItem, b Buyer, now ti
 		}
 	}
 	return inv, nil
+}
+
+// coversEveryBranch reports whether an invoice, if it is paid now, leaves no
+// branch with cloud that nobody paid for. It was priced when it was issued, and
+// branches or cloud may have been added since.
+func coversEveryBranch(inv *model.Invoice, t *model.Tenant, branches []model.Branch, now time.Time) bool {
+	ent := *t.Entitlement
+	need, cloud := len(branches), 0
+	if ent.PendingBranch != nil {
+		need++
+	}
+	joins := map[string]time.Time{} // new branch -> cloud paid until
+	for _, l := range inv.Lines {
+		switch {
+		case l.Code == model.ItemExtraBranch:
+			need++
+		case !isCloud(l):
+		case l.PeriodEnd != nil:
+			joins[l.BranchID] = *l.PeriodEnd
+		default:
+			cloud++
+		}
+	}
+	// Counted, not compared by id: the first branch gets its id when it registers.
+	if cloud > 0 && cloud < need {
+		return false
+	}
+	if !entitlement.PaidCloudActive(ent, now) {
+		return true
+	}
+	return !slices.ContainsFunc(inv.Lines, func(l model.InvoiceLine) bool {
+		return l.Code == model.ItemExtraBranch && joins[l.BranchID].Before(ent.Cloud.PaidUntil)
+	})
+}
+
+func isCloud(l model.InvoiceLine) bool {
+	return l.Code == model.ItemCloudBranchMonth || l.Code == model.ItemCloudBranchYear
 }
 
 // checkLine refuses what would be a mistake or would charge for nothing.

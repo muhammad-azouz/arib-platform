@@ -101,5 +101,6 @@ T177 need only T158's format and can start early.
 
 ## Needed from you
 
-- **Prices** for an extra AribLink, a cloud month and a cloud year, per branch. Needed
-  before rollout, not before coding: an item without a price cannot be ordered.
+- Nothing open. **Prices** were decided 2026-12-26: extra AribLink 1,000 EGP, cloud month
+  1,000 EGP and cloud year 10,000 EGP per branch (already the discounted price). All seven
+  starting prices are in `internal/catalog/service.go` and stay editable in the admin panel.

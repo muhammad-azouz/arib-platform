@@ -326,3 +326,54 @@ func TestInvoice_PayAndCancelRace(t *testing.T) {
 		t.Fatalf("slots = %d, want %d", b.Seats, 1+paid)
 	}
 }
+
+// Cloud is one subscription for the whole tenant. An invoice that waited may not
+// leave a branch out of it, in whatever order things are paid.
+func TestPayInvoice_CloudMustCoverEveryBranch(t *testing.T) {
+	month := OrderLine{Code: model.ItemCloudBranchMonth, Qty: 1}
+	branch := OrderLine{Code: model.ItemExtraBranch, Qty: 1, BranchName: "جديد"}
+	setup := func(e *model.Entitlement) (pay func(want error, inv *model.Invoice), order func(...OrderLine) *model.Invoice) {
+		store, ctx := testStore(t)
+		tenantID, _ := seedBuyer(t, store, ctx, e, "arib_x")
+		svc := New(store, &fakeProvisioner{})
+		pay = func(want error, inv *model.Invoice) {
+			t.Helper()
+			res, err := svc.PayInvoice(ctx, inv.ID, admin)
+			if !errors.Is(err, want) || (err == nil && res.ApplyErr != "") {
+				t.Fatalf("pay = %+v, %v, want %v", res, err, want)
+			}
+			if got := storedInvoice(t, store, ctx, inv.ID).Status; (want == nil) != (got == model.InvoicePaid) {
+				t.Fatalf("invoice is %s after %v", got, err)
+			}
+		}
+		return pay, func(l ...OrderLine) *model.Invoice { t.Helper(); return issue(t, svc, ctx, tenantID, l...) }
+	}
+	running := func() *model.Entitlement {
+		e := liveEntitlement()
+		e.Cloud = &model.CloudSubscription{Interval: model.CloudMonthly, PaidUntil: time.Now().UTC().AddDate(0, 0, 20).Truncate(time.Millisecond)}
+		return e
+	}
+
+	pay, order := setup(liveEntitlement())
+	b, c := order(branch), order(month)
+	pay(nil, b)
+	pay(ErrBranchesChanged, c)
+	pay(nil, order(month)) // a new one has both branches
+
+	pay, order = setup(liveEntitlement())
+	b, c = order(branch), order(month)
+	pay(nil, c)
+	pay(ErrBranchesChanged, b)
+	pay(nil, order(branch)) // a new one has the days left
+
+	// The period was renewed after the days left were worked out.
+	pay, order = setup(running())
+	b, c = order(branch), order(month)
+	pay(nil, c)
+	pay(ErrBranchesChanged, b)
+
+	pay, order = setup(running())
+	pay(nil, order(branch, month)) // together it was always right
+	pay(nil, order(branch))
+	pay(nil, order(month))
+}

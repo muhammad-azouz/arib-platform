@@ -154,6 +154,9 @@ export interface EntitlementView {
     free: boolean // the trial's cloud: no grace week, never charged
     ready: boolean // its database is assigned
     free_available: boolean // startTrialCloud has something to do
+    data_kept_until?: string // sync stopped; the central data is kept at least until then
+    data_deleted?: boolean // sync stopped and the central data is gone
+    resync_since?: string // renewed after a deletion at this time: a full resync is needed
   }
   branches: EntitlementBranch[] // only those the member may see
 }
@@ -175,6 +178,7 @@ export type ItemCode =
   | 'updates_year'
   | 'cloud_branch_month'
   | 'cloud_branch_year'
+  | 'old_bill' // a bill from before the move to the new license system
 
 /** Something the tenant can order now. The server decides what is in the list. */
 export interface OrderableItem {
@@ -195,7 +199,8 @@ export interface InvoiceLine {
   qty: number // cloud: months or years
   unit_amount: number
   branch_name: string
-  period_end?: string // the cloud of a branch that joins a running period
+  period_start?: string
+  period_end?: string // the cloud of a branch that joins a running period, or of an old bill
 }
 
 export interface OrderQuote {

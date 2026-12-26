@@ -175,6 +175,11 @@ func main() {
 
 	srv := httpapi.New(authSvc, deviceSvc, adminSvc, tenantSvc, billingSvc, rolloutSvc, hqSvc, store, cfg.DashboardOrigins, log, cfg.UpdatesDir, cfg.UpdatesAuth, signer)
 	srv.UseCatalog(catalogSvc)
+	retention := billing.NewRetention(store, mailer, func(ctx context.Context, actor, tenantID string) error {
+		_, err := tenantSvc.DropCentralDB(ctx, actor, tenantID)
+		return err
+	}, log)
+	srv.UseRetention(retention)
 	srv.UseDevices(devicesSvc)
 	srv.UseEntitlementAdmin(entitlement.NewAdmin(store, cfg.TrialDuration, func(version string) bool {
 		_, known := releases.Release(version)
@@ -195,6 +200,12 @@ func main() {
 			os.Exit(1)
 		}
 	}()
+
+	// Warnings about central data of clients whose cloud ended. This never
+	// deletes anything: an admin does.
+	warnCtx, stopWarning := context.WithCancel(ctx)
+	defer stopWarning()
+	go retention.Run(warnCtx, time.Hour)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

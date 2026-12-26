@@ -8,6 +8,7 @@ import (
 	"github.com/aribpos/license-api/internal/billing"
 	"github.com/aribpos/license-api/internal/model"
 	mongostore "github.com/aribpos/license-api/internal/store/mongo"
+	"github.com/aribpos/license-api/internal/tenant"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -75,6 +76,36 @@ func (s *Server) writeBillingError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, mongostore.ErrNotFound), errors.Is(err, billing.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not found")
+	default:
+		writeErr(w, http.StatusInternalServerError, "request failed")
+	}
+}
+
+// --- admin: central data of clients whose cloud ended ---
+
+func (s *Server) handleAdminLapsedCloudData(w http.ResponseWriter, r *http.Request) {
+	list, err := s.retention.Lapsed(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "request failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tenants": list})
+}
+
+func (s *Server) handleAdminDeleteCloudData(w http.ResponseWriter, r *http.Request) {
+	err := s.retention.Delete(r.Context(), claimsFrom(r.Context()).Email, chi.URLParam(r, "id"))
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	case errors.Is(err, billing.ErrCloudRunning), errors.Is(err, billing.ErrNoCentralData),
+		errors.Is(err, billing.ErrStillKept), errors.Is(err, billing.ErrNotWarnedTwice):
+		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, mongostore.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "not found")
+	case errors.Is(err, tenant.ErrNotSubscribed):
+		writeErr(w, http.StatusConflict, "this client's central database has no server assigned; nothing was deleted")
+	case errors.As(err, new(*tenant.GatewayError)):
+		writeErr(w, http.StatusBadGateway, err.Error())
 	default:
 		writeErr(w, http.StatusInternalServerError, "request failed")
 	}
@@ -204,6 +235,7 @@ func writeInvoiceError(w http.ResponseWriter, err error) {
 		{billing.ErrNoCompany, http.StatusConflict, "no_company"},
 		{billing.ErrNotMigrated, http.StatusConflict, "not_migrated"},
 		{billing.ErrTotalChanged, http.StatusConflict, "total_changed"},
+		{billing.ErrBranchesChanged, http.StatusConflict, "branches_changed"},
 		{billing.ErrInvoiceNotPending, http.StatusConflict, "invoice_not_pending"},
 		{billing.ErrInvoiceNotPaid, http.StatusConflict, "invoice_not_paid"},
 	} {

@@ -2187,7 +2187,7 @@ pnpm build`. desktop: `dotnet build AribONE.csproj && dotnet test AribONE.Tests/
   - Verify: 2026-12-22 — `go test ./pkg/licensetoken` passes, legacy tests unmodified. Sample for T176: `pkg/licensetoken/testdata/lease_v2.token`, test key beside it.
 
 - [x] **T159: price catalogue**
-  - **Description:** `CatalogItem` collection, seeded with base 4000, branch 2000, PC 2000, updates 1000; AribLink and cloud seeded without a price. Admin list and edit endpoints.
+  - **Description:** `CatalogItem` collection, seeded with base 4000, branch 2000, PC 2000, updates 1000, and since 2026-12-26 AribLink 1000, cloud month 1000 and cloud year 10000 (they were seeded without a price before). Admin list and edit endpoints.
   - Acceptance:
     - [x] Seeding never overwrites an edited price
     - [x] A price change is audit-logged with old and new values
@@ -2450,33 +2450,36 @@ pnpm build`. desktop: `dotnet build AribONE.csproj && dotnet test AribONE.Tests/
 
 ### Group G — migration and rollout
 
-- [ ] **T184: migration dry run**
+- [x] **T184: migration dry run**
   - **Description:** `cmd/migrate-licenses` builds the full plan from Mongo and prints it; writes nothing. Reports PCs to place by hand, tenants getting a pending branch, accounts with no tenant or several, licenses going from unlimited updates to 12 months, suspended or expired licenses, and machine ids used by more than one account.
   - Acceptance:
-    - [ ] Fixture for each of those cases gives the expected plan
-    - [ ] PC slots are never fewer than active PCs; every branch gets exactly 1 AribLink slot
-    - [ ] Database is identical before and after a run
+    - [x] Fixture for each of those cases gives the expected plan
+    - [x] PC slots are never fewer than active PCs; every branch gets exactly 1 AribLink slot
+    - [x] Database is identical before and after a run
   - Files: `cmd/migrate-licenses/main.go`, `internal/migrate/plan.go` + test
   - Dependencies: T157 · **Size: M**
+  - Verify: 2026-12-26 — a fixture for every case, and cloud compared with `billing.Derive` at each day and second around it for nine sets of bills. The whole database (documents, indexes, collections) is identical before and after a run that also meets broken, orphaned and unknown documents; each is named in the report. Tool and API image built and run. It refuses to save a report inside a git repository. Rules: spec, "Migration".
 
-- [ ] **T185: apply and roll back, per tenant**
+- [x] **T185: apply and roll back, per tenant**
   - Acceptance:
-    - [ ] `--tenant` or `--all`, `--apply` required to write; a second run changes nothing
-    - [ ] Old documents are untouched; `--rollback --tenant` restores the old behaviour
-    - [ ] A tenant that changed since the dry run is replanned, not overwritten
-    - [ ] Existing bills appear as paid invoices and are not applied again
+    - [x] `--tenant` or `--all`, `--apply` required to write; a second run changes nothing
+    - [x] Old documents are untouched; `--rollback --tenant` restores the old behaviour
+    - [x] A tenant that changed since the dry run is replanned, not overwritten
+    - [x] Existing bills appear as paid invoices and are not applied again
   - Files: `cmd/migrate-licenses/main.go`, `internal/migrate/apply.go` + test
   - Dependencies: T161, T167, T184 · **Size: M**
+  - Verify: 2026-12-26 — through the real handlers: stopped after every write and run again, for a client with cloud, one without a tenant and one on trial; a bind, a check of every PC and a bill at every write; late writes after the switch. This found a real bug: a second run took the PC back from a client without a tenant. Rollback stopped after every write too. Both desktops work at each point. Bills show once, as invoices, in admin and console. Checked in the browser at 1280 and 320px.
 
-- [ ] **T186: lapsed cloud data**
+- [x] **T186: lapsed cloud data**
   - **Description:** Derive "sync stopped on" and "data kept until" (30 days). Email the owner at 7 days and 1 day left, and show it in the console. Admin lists tenants past the date and deletes with a confirmation through `DropCentralDB`.
   - Acceptance:
-    - [ ] Each warning is sent once; paying again removes the tenant from the list
-    - [ ] Deletion is refused before the date or when cloud is active
-    - [ ] Trial cloud that was never paid for is covered too, counted from the trial end
-    - [ ] A tenant that renews after deletion is told to run a full resync
+    - [x] Each warning is sent once; paying again removes the tenant from the list
+    - [x] Deletion is refused before the date or when cloud is active
+    - [x] Trial cloud that was never paid for is covered too, counted from the trial end
+    - [x] A tenant that renews after deletion is told to run a full resync
   - Files: `internal/billing/retention.go` + test, `internal/mail/mail.go`, `internal/httpapi/billing_handlers.go`, `admin/src/pages/Overview.tsx`, `console/src/pages/Billing.tsx`
   - Dependencies: T163 · **Size: M**
+  - Verify: 2026-12-26 — every hour of two months on a moving clock, with two servers at once, a fake mail server and a fake gateway: two emails, no deletion without a click. A payment between the check and the deletion wins. Clients whose cloud ended long ago get 30 days from the migration, with both warnings. If the connection breaks while a mail is handed over it is not sent again, and admin shows that it may not have arrived. Emails are in Arabic (the two existing ones are in English). Checked in the browser, console also at 320px.
 
 - [ ] **T187: rollout** *(every production step needs the owner's go-ahead)*
   - **Description:** The rollout order in the plan: deploy with the flag off → desktop release → dry run on production → pilot → batches → flag on.
@@ -2486,5 +2489,22 @@ pnpm build`. desktop: `dotnet build AribONE.csproj && dotnet test AribONE.Tests/
     - [ ] After each batch: no rise in `slot_limit` or `released` answers
     - [ ] `desktop/ops/rollout-runbook.md` updated, including rollback
   - Dependencies: all above · **Size: M**
+  - Verify: 2026-12-26 — prepared only, nothing run on production: `desktop/ops/rollout-runbook.md` section 6. The order was practised once locally with made-up data, from the API of `main` to the flag on and back to the API of `main`; the backup commands on a Mongo with a password.
+
+- **After the code review of Group G (2026-12-26)**: seven faults fixed, each with a test except the audit text (browser): a suspended trial waits for a decision; `treat_as: trial` stays valid after the day of the dry run; an interrupted rollback keeps the seats of new branches; rollback lists slots that admin changed; a deletion that never started leaves no mark; the feed knows builds from other channels; the audit log names a deleted database. Cloud is now billed for switched-off branches too, and an invoice that no longer covers every branch is refused (`branches_changed`). API: 888 pass, 0 fail, only TestE3FleetRollout skipped; the rollout practice and the browser checks ran again.
 
 - [ ] **Checkpoint 16 — Phase 16 complete** — every spec success criterion checked and recorded here
+  - Met on test systems (2026-12-26):
+    - [x] Signup → trial → base package paid → extra branch and PC → second PC → release → reactivate (Groups B to D)
+    - [x] A 4th release within 30 days is refused; admin release works (T165, T169)
+    - [x] A build after `updatesUntil` is refused before the database is touched; a grant lets it run (T178)
+    - [x] A `critical` release runs on a lapsed tenant, and is still in the feed after newer ones (T178, step 2 of Group G)
+    - [x] Paid cloud includes updates; after it lapses, later releases are refused (T168, T178)
+    - [x] A tenant without a company or branch comes through the migration, and its first PC registers its own (T180, T185)
+    - [x] An ended trial is read-only; a paid PC offline for any time is not (T176, T183)
+    - [x] The migration charges and locks nobody; a second run changes nothing (T185, made-up data)
+    - [x] Old desktops keep working on the legacy token (T167, T185, through the API)
+  - Needs production (T187):
+    - [ ] The migration of the real clients: dry run without anything unexplained, pilot, batches
+    - [ ] A really installed old version keeps working before, during and after its client is moved
+    - [ ] A real client whose updates lapsed installs an older release from the live feed

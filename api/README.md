@@ -69,6 +69,7 @@ screen); it verifies offline against the public key — no account or internet n
 
 ```
 cmd/api/main.go            wiring + graceful shutdown
+cmd/migrate-licenses/      moves clients to the new license system: dry run, apply, roll back
 internal/
   config/                  env loading + validation
   httpapi/                 chi router, middleware, handlers
@@ -76,7 +77,8 @@ internal/
   license/                 license provisioning + RSA token signing
   device/                  bind / validate / release (+ trial & cooldown rules)
   admin/                   client/license/device management, offline signing, audit
-  mail/                    SMTP OTP delivery (logs codes in dev)
+  mail/                    SMTP: login codes and invitations (logged in dev), cloud data warnings
+  migrate/                 moves clients to entitlements and back (see below)
   model/                   MongoDB document types
   store/mongo/             repositories + index setup
 pkg/licensetoken/          .NET-compatible RSA sign/verify codec  (unit-tested)
@@ -192,7 +194,7 @@ branch seats answer `409 entitlement_tenant`.
 | POST | `/tenants/{id}/invoices/preview` | `{lines}` | Prices an order, stores nothing. |
 | POST | `/tenants/{id}/invoices` | `{lines, notes?, expected_total?}` | `409 total_changed` if the total is no longer the expected one. |
 | GET | `/tenants/{id}/invoices` | – | |
-| POST | `/invoices/{id}/pay`, `/apply`, `/cancel` | –, –, `{reason}` | `apply` retries a paid invoice. |
+| POST | `/invoices/{id}/pay`, `/apply`, `/cancel` | –, –, `{reason}` | `apply` retries a paid invoice. `pay`: `409 branches_changed` if it no longer covers every branch with cloud; cancel it and issue a new one. |
 | GET | `/tenants/{id}/entitlement` | – | What the tenant owns, its slots and PCs. |
 | POST | `/tenants/{id}/slots` | `{branch_id, kind, from, to, reason}` | `kind`: `pc` or `ariblink`. Empty `branch_id`: the first branch. |
 | POST | `/tenants/{id}/slots/move` | `{kind, from_branch_id, to_branch_id, from_slots, reason}` | Repeating it finishes a move that stopped halfway. |
@@ -202,6 +204,8 @@ branch seats answer `409 entitlement_tenant`.
 | POST | `/tenants/{id}/grant` | `{version, reason}` | |
 | POST | `/tenants/{id}/devices/{deviceId}/release` | `{reason}` | No monthly limit. |
 | GET | `/releases` | – | Versions that can be granted. |
+| GET | `/cloud-data` | – | Clients whose sync stopped and whose central data is still there: dates, warnings, `deletable`. |
+| POST | `/tenants/{id}/cloud-data/delete` | `{}` | Deletes it. 409 while cloud runs, before the date, or before both warnings; the dates are checked again here. |
 
 Every change to an entitlement is audited and answers like `GET …/entitlement`. Refusals are `{code, error}`.
 
@@ -269,6 +273,23 @@ not CI/CD:
 5. The Velopack update feed is served from the host path bind-mounted at
    `/srv/arib/updates:/app/updates:ro` — populated by `desktop/ops/release.sh`
    (`--url`/`--remote` mode), not by this repo.
+
+---
+
+## Moving clients to the new license system
+
+`migrate-licenses` is in the API image. Without `--apply` or `--rollback` it only reads. It
+takes `MONGO_URI` and `MONGO_DB` from the environment and never reads a `.env` file.
+
+```bash
+migrate-licenses --out DIR [--decisions FILE]                      # report + plan file
+migrate-licenses --apply=DATABASE --plan FILE --tenant ID_OR_EMAIL # or --all [--limit N]
+migrate-licenses --rollback=DATABASE --tenant TENANT_ID [--accept-loss=TENANT_ID]
+```
+
+The report holds customer data: `DIR` must be outside every git repository. How it writes, and
+why it may stop anywhere: `internal/migrate/apply.go`. Production steps:
+`desktop/ops/rollout-runbook.md`, section 6.
 
 ---
 

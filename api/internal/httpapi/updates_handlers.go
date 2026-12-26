@@ -11,6 +11,7 @@ import (
 	"github.com/aribpos/license-api/internal/model"
 	"github.com/aribpos/license-api/internal/updates"
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/mod/semver"
 )
 
 // The Velopack update feed with the entitlement gate
@@ -28,7 +29,9 @@ import (
 //   - releases.{channel}.json — requires a valid license token; the served
 //     manifest is FILTERED to releases published inside the token's
 //     updatesUntil window, or free for it (updates.Release.CoveredBy), so the
-//     client's Velopack naturally targets the newest entitled version.
+//     client's Velopack naturally targets the newest entitled version. It also
+//     lists older releases, and hides those that would be a downgrade
+//     (wouldDowngrade).
 //   - *.nupkg — requires a token; 403 for a release the manifest would hide
 //     (defense in depth behind the filtered manifest).
 //   - anything else (RELEASES-*, assets.*.json) — requires a token; metadata
@@ -77,7 +80,7 @@ func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	e, ok := s.verifyFeedToken(r)
+	e, isLease, ok := s.verifyFeedToken(r)
 	if !ok {
 		writeErr(w, http.StatusUnauthorized, "license token required")
 		return
@@ -91,7 +94,7 @@ func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case base == "releases."+channel+".json":
-		s.serveFilteredManifest(w, fp, channel, *e)
+		s.serveFilteredManifest(w, fp, channel, *e, isLease, r.URL.Query().Get("localVersion"))
 	case strings.HasSuffix(base, ".nupkg"):
 		if v, found := nupkgVersion(base, channel); found {
 			if rel, known := channelReleases(fp, channel)[v]; known && !rel.CoveredBy(*e) {
@@ -111,11 +114,11 @@ func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request) {
 // updates. nil means unlimited. Only the signature is checked — entitlement is independent
 // of license validity (an expired license may still reinstall in-window
 // releases), so hardExpiry/machine binding are deliberately not enforced here.
-func (s *Server) verifyFeedToken(r *http.Request) (*model.Entitlement, bool) {
+func (s *Server) verifyFeedToken(r *http.Request) (e *model.Entitlement, isLease, ok bool) {
 	h := strings.TrimSpace(r.Header.Get("Authorization"))
 	h = strings.TrimPrefix(h, "Bearer ")
 	if h == "" {
-		return nil, false
+		return nil, false, false
 	}
 	if l, err := s.tokenVerifier.VerifyLease(h); err == nil {
 		e := &model.Entitlement{UpdatesUntil: l.UpdatesUntil}
@@ -125,22 +128,22 @@ func (s *Server) verifyFeedToken(r *http.Request) (*model.Entitlement, bool) {
 		if l.CloudPaidUntil != nil {
 			e.Cloud = &model.CloudSubscription{PaidUntil: *l.CloudPaidUntil}
 		}
-		return e, true
+		return e, true, true
 	}
 	p, err := s.tokenVerifier.Verify(h)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	if p.UpdatesUntil == nil {
-		return nil, true
+		return nil, false, true
 	}
-	return &model.Entitlement{UpdatesUntil: *p.UpdatesUntil}, true
+	return &model.Entitlement{UpdatesUntil: *p.UpdatesUntil}, false, true
 }
 
 // serveFilteredManifest rewrites releases.{channel}.json to only the assets
-// whose release the entitlement covers. Versions unknown
-// to the changelog fail open (kept).
-func (s *Server) serveFilteredManifest(w http.ResponseWriter, fp, channel string, e model.Entitlement) {
+// whose release the entitlement covers and the PC may be offered. Versions
+// unknown to the changelog are not blocked by the entitlement.
+func (s *Server) serveFilteredManifest(w http.ResponseWriter, fp, channel string, e model.Entitlement, isLease bool, local string) {
 	raw, err := os.ReadFile(fp)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not found")
@@ -155,15 +158,31 @@ func (s *Server) serveFilteredManifest(w http.ResponseWriter, fp, channel string
 	_ = json.Unmarshal(doc["Assets"], &assets)
 
 	releases := channelReleases(fp, channel)
-	kept := make([]json.RawMessage, 0, len(assets))
-	for _, a := range assets {
+	versions := make([]string, len(assets))
+	newest := ""
+	for i, a := range assets {
 		var meta struct {
 			Version string `json:"Version"`
 		}
-		if err := json.Unmarshal(a, &meta); err == nil {
-			if rel, known := releases[meta.Version]; known && !rel.CoveredBy(e) {
-				continue
-			}
+		_ = json.Unmarshal(a, &meta)
+		versions[i] = meta.Version
+		if newest == "" || semver.Compare("v"+meta.Version, "v"+newest) > 0 {
+			newest = meta.Version
+		}
+	}
+	running, known := releases[local]
+	if !known { // maybe a build from another channel
+		running, known = updates.NewResolver(s.updatesDir).Release(local)
+	}
+	refused := isLease && known && !running.CoveredBy(e)
+	kept := make([]json.RawMessage, 0, len(assets))
+	for i, a := range assets {
+		v := versions[i]
+		if rel, known := releases[v]; known && !rel.CoveredBy(e) {
+			continue
+		}
+		if v != newest && !refused && wouldDowngrade(local, v) {
+			continue
 		}
 		kept = append(kept, a)
 	}
@@ -180,6 +199,17 @@ func (s *Server) serveFilteredManifest(w http.ResponseWriter, fp, channel string
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
+}
+
+// wouldDowngrade reports whether offering v would move a PC on version local
+// back. The apps install the newest version the manifest shows even when it is
+// older than theirs, so older releases must not reach them. Two are let through
+// by the caller: the newest release, because pulling a bad one or changing
+// channel moves PCs back on purpose, and anything for a build the lease does
+// not include, which cannot run at all. Velopack sends its version; an app that
+// does not can only download the newest installer, so it sees no older release.
+func wouldDowngrade(local, v string) bool {
+	return local == "" || semver.Compare("v"+v, "v"+local) < 0
 }
 
 // channelReleases loads the changelog beside a feed file, by version.

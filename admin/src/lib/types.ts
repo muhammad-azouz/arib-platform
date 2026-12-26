@@ -159,6 +159,7 @@ export type ItemCode =
   | 'updates_year'
   | 'cloud_branch_month'
   | 'cloud_branch_year'
+  | 'old_bill' // a bill of the old system, shown as an invoice
 
 export interface CatalogItem {
   Code: ItemCode
@@ -174,7 +175,7 @@ export interface InvoiceLine {
   BranchID: string
   BranchName: string
   PeriodStart: string | null
-  PeriodEnd: string | null // set = the days left of a running cloud period
+  PeriodEnd: string | null // set = the days left of a running cloud period, or an old bill's end
 }
 
 export interface Invoice {
@@ -311,4 +312,20 @@ export interface Session {
   expires_in: number
   account_id: string
   email: string
+}
+
+/** A client whose sync stopped and whose central data is still there. */
+export interface LapsedCloudData {
+  tenant_id: string
+  account_id: string
+  name: string
+  email: string
+  stopped_at: string
+  kept_until: string
+  week_sent_at: string | null // the warning 7 days before
+  day_sent_at: string | null // and 1 day before
+  uncertain: boolean // a warning was started, nobody knows if it arrived
+  unfinished: boolean // a deletion was started and did not end well
+  awaiting_payment: boolean
+  deletable: boolean
 }

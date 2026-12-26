@@ -20,8 +20,8 @@ var (
 
 const currency = "EGP"
 
-// defaults is the starting price list, in the order admin sees it. 0 = no
-// price decided yet.
+// defaults is the starting price list, in the order admin sees it. Cloud is per
+// branch; its year is already the discounted price.
 var defaults = []struct {
 	code   string
 	amount int64 // minor units
@@ -29,10 +29,10 @@ var defaults = []struct {
 	{model.ItemBasePackage, 4000_00},
 	{model.ItemExtraBranch, 2000_00},
 	{model.ItemExtraPC, 2000_00},
-	{model.ItemExtraAribLink, 0},
+	{model.ItemExtraAribLink, 1000_00},
 	{model.ItemUpdatesYear, 1000_00},
-	{model.ItemCloudBranchMonth, 0},
-	{model.ItemCloudBranchYear, 0},
+	{model.ItemCloudBranchMonth, 1000_00},
+	{model.ItemCloudBranchYear, 10_000_00},
 }
 
 // Service reads and edits the price list.
@@ -48,11 +48,9 @@ func New(store *mongostore.Store) *Service { return &Service{store: store} }
 func (s *Service) Seed(ctx context.Context) (int, error) {
 	added := 0
 	for _, d := range defaults {
-		it := model.CatalogItem{Code: d.code, Currency: currency, UpdatedAt: time.Now().UTC()}
-		if d.amount > 0 {
-			it.Amount = &d.amount
-		}
-		ok, err := s.store.InsertCatalogItemIfMissing(ctx, it)
+		ok, err := s.store.InsertCatalogItemIfMissing(ctx, model.CatalogItem{
+			Code: d.code, Amount: &d.amount, Currency: currency, UpdatedAt: time.Now().UTC(),
+		})
 		if err != nil {
 			return added, err
 		}

@@ -70,6 +70,7 @@ func TestWriteInvoiceError(t *testing.T) {
 		{billing.ErrNoPrice, 409, "no_price"},
 		{billing.ErrNoCompany, 409, "no_company"},
 		{billing.ErrNotMigrated, 409, "not_migrated"},
+		{billing.ErrBranchesChanged, 409, "branches_changed"},
 		{billing.ErrInvoiceNotPending, 409, "invoice_not_pending"},
 		{billing.ErrInvoiceNotPaid, 409, "invoice_not_paid"},
 		{billing.ErrNotFound, 404, ""},

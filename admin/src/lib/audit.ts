@@ -106,6 +106,11 @@ export function auditDetails(
         ]
       case 'sign_offline':
         return [`PC: ${text('machine_id')}`]
+      case 'tenant.migrate':
+        return [
+          `PCs: ${text('pcs')}, old bills: ${text('bills')}`,
+          ...list('warnings').map((w) => `Look at this: ${w}`),
+        ]
       case 'drop_tenant_db':
       case 'delete_tenant':
         return [!!text('db_name') && `Database: ${text('db_name')}`]

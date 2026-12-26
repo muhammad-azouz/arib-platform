@@ -147,6 +147,15 @@ func (s *Slots) ClaimBranch(ctx context.Context, b model.Branch) (*model.Branch,
 	return got, err
 }
 
+// FinishClaim completes a claim that stopped halfway, if the tenant has one.
+func (s *Slots) FinishClaim(ctx context.Context, tenantID string) error {
+	t, err := s.store.TenantByID(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	return s.finishClaim(ctx, t)
+}
+
 // finishClaim completes a reserved claim, if the tenant has one: it creates the
 // branch, removes the pending slots, and places the PCs that were waiting.
 // Every step is harmless when repeated. t no longer has the pending slots

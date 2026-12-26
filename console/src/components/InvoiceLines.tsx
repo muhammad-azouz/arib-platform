@@ -17,7 +17,11 @@ export function InvoiceLines({ quote }: { quote: OrderQuote }) {
                   {/* bdi: a Latin branch name must not reorder what is around it */}
                   {l.branch_name && <bdi className="break-words">{l.branch_name}</bdi>}
                   {l.period_end ? (
-                    <span>{`· الأيام المتبقية حتى ${fmtDate(l.period_end)}`}</span>
+                    <span>
+                      {l.code === 'old_bill'
+                        ? `من ${fmtDate(l.period_start ?? l.period_end)} إلى ${fmtDate(l.period_end)}`
+                        : `· الأيام المتبقية حتى ${fmtDate(l.period_end)}`}
+                    </span>
                   ) : (
                     amount && <span>{l.branch_name ? `· ${amount}` : amount}</span>
                   )}

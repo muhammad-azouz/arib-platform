@@ -3,12 +3,10 @@ import {
   useBundle,
   useEntitlement,
   useInvoices,
-  useSubscription,
 } from '@/lib/hooks'
 import { can, canUnscoped, PERM } from '@/lib/perm'
 import { fmtDate, toArabicDigits, type Tone } from '@/lib/format'
 import type { Invoice } from '@/lib/types'
-import { BillsTable } from '@/components/BillsTable'
 import { CloudCard } from '@/components/CloudCard'
 import { InvoiceLines } from '@/components/InvoiceLines'
 import { OrderDialog } from '@/components/OrderDialog'
@@ -29,8 +27,6 @@ export function EntitlementBilling({ tenantId }: { tenantId: string }) {
   const canOrder = canUnscoped(me, PERM.CompanyManage) && canView
   const viewQuery = useEntitlement(canView ? tenantId : undefined)
   const invoicesQuery = useInvoices(canSeeInvoices ? tenantId : undefined)
-  // Bills from before the move to the new license system; only the owner has them.
-  const oldBills = useSubscription(me?.role === 'owner' ? tenantId : undefined).data?.bills ?? []
   const [ordering, setOrdering] = useState(false)
 
   if (bundleQuery.isError) {
@@ -103,14 +99,6 @@ export function EntitlementBilling({ tenantId }: { tenantId: string }) {
             <h2 className="mb-3 font-display text-base font-bold">طريقة الدفع</h2>
             <PaymentHelp invoices />
           </section>
-          {oldBills.length > 0 && (
-            <section className="mt-8">
-              <h2 className="mb-3 font-display text-base font-bold">فواتير سابقة</h2>
-              <Card className="overflow-hidden p-0">
-                <BillsTable bills={oldBills} />
-              </Card>
-            </section>
-          )}
         </>
       ) : (
         <p className="mt-8 text-sm text-muted-foreground">

@@ -23,6 +23,7 @@ var (
 	ErrInvoiceNotPending  = errors.New("invoice is already paid or cancelled")
 	ErrInvoiceNotPaid     = entitlement.ErrInvoiceNotPaid
 	ErrTotalChanged       = errors.New("the total is no longer what was shown; check the new one and issue again")
+	ErrBranchesChanged    = errors.New("this invoice no longer covers every branch with cloud; cancel it and issue a new one")
 	ErrNotFound           = mongostore.ErrNotFound
 )
 
@@ -270,6 +271,15 @@ func (s *Service) PayInvoice(ctx context.Context, id, actor string) (*SettleResu
 	if t.Entitlement == nil {
 		return nil, ErrNotMigrated
 	}
+	if inv.Status == model.InvoicePending {
+		branches, err := s.store.BranchesByTenant(ctx, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !coversEveryBranch(inv, t, branches, mongoNow()) {
+			return nil, ErrBranchesChanged
+		}
+	}
 	inv, err = s.store.MarkInvoicePaid(ctx, id, mongoNow())
 	if errors.Is(err, ErrNotFound) {
 		return nil, ErrInvoiceNotPending
@@ -325,9 +335,7 @@ func (s *Service) settle(ctx context.Context, inv *model.Invoice) (*SettleResult
 }
 
 func hasCloud(inv *model.Invoice) bool {
-	return slices.ContainsFunc(inv.Lines, func(l model.InvoiceLine) bool {
-		return l.Code == model.ItemCloudBranchMonth || l.Code == model.ItemCloudBranchYear
-	})
+	return slices.ContainsFunc(inv.Lines, isCloud)
 }
 
 // CancelInvoice closes a pending invoice without payment.

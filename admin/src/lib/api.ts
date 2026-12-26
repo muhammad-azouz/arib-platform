@@ -8,6 +8,7 @@ import type {
   Invoice,
   InvoicePreview,
   ItemCode,
+  LapsedCloudData,
   License,
   LicenseStatus,
   ModuleDef,
@@ -280,6 +281,19 @@ export const adminApi = {
   schemaReport: () => request<SchemaReport>('/v1/admin/schema-report'),
 
   rollout: () => request<SchemaReport>('/v1/admin/rollout', body({})),
+
+  // ---- Central data of clients whose cloud ended ----
+
+  lapsedCloudData: () =>
+    request<{ tenants: LapsedCloudData[] }>('/v2/admin/cloud-data').then(
+      (r) => r.tenants,
+    ),
+
+  deleteCloudData: (tenantId: string) =>
+    request<void>(
+      `/v2/admin/tenants/${tenantId}/cloud-data/delete`,
+      body({}),
+    ),
 
   // ---- Price list and invoices (license redesign) ----
 

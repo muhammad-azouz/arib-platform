@@ -57,7 +57,6 @@ func TestSeed_DefaultPrices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	const noPrice = -1
 	want := []struct {
 		code   string
 		amount int64
@@ -65,22 +64,22 @@ func TestSeed_DefaultPrices(t *testing.T) {
 		{"base_package", 400000},
 		{"extra_branch", 200000},
 		{"extra_pc", 200000},
-		{"extra_ariblink", noPrice},
+		{"extra_ariblink", 100000},
 		{"updates_year", 100000},
-		{"cloud_branch_month", noPrice},
-		{"cloud_branch_year", noPrice},
+		{"cloud_branch_month", 100000},
+		{"cloud_branch_year", 1000000},
 	}
 	if len(items) != len(want) {
 		t.Fatalf("got %d items, want %d: %+v", len(items), len(want), items)
 	}
 	for i, w := range want {
 		it := items[i]
-		got := int64(noPrice)
-		if it.Amount != nil {
-			got = *it.Amount
+		if it.Amount == nil {
+			t.Errorf("%s has no price", it.Code)
+			continue
 		}
-		if it.Code != w.code || got != w.amount || it.Currency != "EGP" || it.UpdatedAt.IsZero() {
-			t.Errorf("item %d = %+v (amount %d), want %+v in EGP", i, it, got, w)
+		if it.Code != w.code || *it.Amount != w.amount || it.Currency != "EGP" || it.UpdatedAt.IsZero() {
+			t.Errorf("item %d = %+v (amount %d), want %+v in EGP", i, it, *it.Amount, w)
 		}
 	}
 }
@@ -112,13 +111,33 @@ func TestSeed_NeverOverwritesAnEditedPrice(t *testing.T) {
 	}
 }
 
+// An item stored without a price keeps having none, and nothing else is wrong
+// with it: seeding only adds what is missing.
+func TestSeed_LeavesAnItemWithoutAPriceAlone(t *testing.T) {
+	store, ctx := testStore(t)
+	svc := New(store)
+	if _, err := store.InsertCatalogItemIfMissing(ctx, model.CatalogItem{Code: model.ItemExtraAribLink, Currency: currency}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.Seed(ctx); err != nil || n != 6 {
+		t.Fatalf("seed = %d, %v, want the 6 other items", n, err)
+	}
+	items, err := svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := items[3]; it.Code != model.ItemExtraAribLink || it.Amount != nil {
+		t.Errorf("item = %+v, want it without a price", it)
+	}
+}
+
 func TestSetPrice_AuditsOldAndNew(t *testing.T) {
 	store, ctx := testStore(t)
 	svc := New(store)
-	if _, err := svc.Seed(ctx); err != nil {
+	if _, err := store.InsertCatalogItemIfMissing(ctx, model.CatalogItem{Code: model.ItemExtraAribLink, Currency: currency}); err != nil {
 		t.Fatal(err)
 	}
-	// First price of an item seeded without one, then a change of it.
+	// First price of an item stored without one, then a change of it.
 	for _, amount := range []int64{50000, 60000} {
 		it, err := svc.SetPrice(ctx, model.ItemExtraAribLink, amount, "admin@arib.com")
 		if err != nil || it.Amount == nil || *it.Amount != amount {

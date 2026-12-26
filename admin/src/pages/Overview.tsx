@@ -13,6 +13,7 @@ import { qk } from '@/lib/query'
 import { actionLabel, relative } from '@/lib/format'
 import { PageHeader } from '@/components/PageHeader'
 import { StatCard } from '@/components/StatCard'
+import { LapsedCloudDataCard } from '@/components/LapsedCloudDataCard'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -57,6 +58,8 @@ export function Overview() {
               />
             ))}
       </div>
+
+      <LapsedCloudDataCard />
 
       <Card className="mt-6">
         <CardHeader className="flex-row items-center justify-between">

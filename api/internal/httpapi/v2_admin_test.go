@@ -303,6 +303,7 @@ func TestV2AdminInvoicePreview(t *testing.T) {
 
 	line := func(code string, extra obj) obj { return with(obj{"code": code, "qty": 1}, extra) }
 	branch := line("extra_branch", obj{"branch_name": "B2"})
+	s.noPrice("extra_ariblink")
 	s.admin(409, "no_price", "POST", base+"/preview", obj{"lines": []obj{line("extra_ariblink", obj{"branch_id": localBranch})}})
 	s.admin(400, "invalid_line", "POST", base+"/preview", obj{"lines": []obj{}})
 

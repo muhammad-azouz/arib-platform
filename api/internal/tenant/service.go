@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -152,14 +153,14 @@ func (s *Service) Register(ctx context.Context, accountID, name string) (*model.
 	return s.register(ctx, accountID, name, false)
 }
 
-// placeholderName is what a tenant is called until its company is registered.
-const placeholderName = "منشأة جديدة"
+// PlaceholderName is what a tenant is called until its company is registered.
+const PlaceholderName = "منشأة جديدة"
 
 // StartTrial gives an account that owns nothing a tenant on trial. The first
 // PC may be activated before the merchant has named anything, so the name is a
 // placeholder. Safe to repeat: it returns the tenant the account already owns.
 func (s *Service) StartTrial(ctx context.Context, accountID string) (*model.Tenant, error) {
-	t, err := s.register(ctx, accountID, placeholderName, true)
+	t, err := s.register(ctx, accountID, PlaceholderName, true)
 	if !errors.Is(err, ErrTenantExists) {
 		return t, err
 	}
@@ -325,8 +326,8 @@ func (s *Service) GetBundle(ctx context.Context, accountID, tenantID string) (*B
 	if err != nil {
 		return nil, err
 	}
-	if t.Entitlement != nil && branches == nil {
-		// Old desktops now meet a tenant before its first branch exists, and they
+	if branches == nil {
+		// Old desktops can meet a tenant before its first branch exists, and they
 		// fail on null.
 		branches = []model.Branch{}
 	}
@@ -1089,14 +1090,18 @@ func (s *Service) DropCentralDB(ctx context.Context, actor, tenantID string) (*D
 		return nil, err
 	}
 	if t.DBName == "" || t.ShardID == "" {
-		return nil, ErrNotSubscribed
+		return nil, fmt.Errorf("%w: %w", billing.ErrDropNotStarted, ErrNotSubscribed)
 	}
 	shard, err := s.store.ShardByID(ctx, t.ShardID)
 	if err != nil {
-		return nil, fmt.Errorf("resolve shard: %w", err)
+		return nil, fmt.Errorf("%w: resolve shard: %w", billing.ErrDropNotStarted, err)
 	}
 	if err := s.dropCentralDB(ctx, shard.GatewayURL, t.DBName); err != nil {
-		return nil, &GatewayError{fmt.Errorf("drop central db: %w", err)}
+		err = &GatewayError{fmt.Errorf("drop central db: %w", err)}
+		if op := new(net.OpError); errors.As(err, &op) && op.Op == "dial" {
+			err = fmt.Errorf("%w: %w", billing.ErrDropNotStarted, err) // no connection
+		}
+		return nil, err
 	}
 
 	now := time.Now().UTC()

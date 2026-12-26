@@ -19,6 +19,7 @@ export const qk = {
   clients: (q: string) => ['clients', q] as const,
   client: (id: string) => ['client', id] as const,
   bills: (tenantId: string) => ['bills', tenantId] as const,
+  lapsedCloudData: ['lapsed-cloud-data'] as const,
   catalog: ['catalog'] as const,
   releases: ['releases'] as const,
   entitlement: (tenantId: string) => ['entitlement', tenantId] as const,

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { errorMessage } from '@/lib/auth'
 import { useStartTrialCloud } from '@/lib/hooks'
@@ -44,6 +45,24 @@ export function CloudCard({ view, canStart }: { view: EntitlementView; canStart:
 
   return (
     <SubscriptionCard summary={cloud} title="المزامنة" {...wording(view)}>
+      {cloud.data_kept_until && (
+        <p className="mt-1 text-sm font-medium">
+          {`نحتفظ بنسخة بياناتك على خوادمنا حتى ${fmtDate(cloud.data_kept_until)} على الأقل، وبعدها قد نحذفها. بياناتك على أجهزتك لا تتأثر.`}
+        </p>
+      )}
+      {cloud.data_deleted && (
+        <p className="mt-1 text-sm font-medium">
+          حُذفت نسخة بياناتك من خوادمنا بعد انتهاء مدة حفظها. بياناتك على أجهزتك كما هي، وإذا جدّدت
+          الاشتراك فستحتاج إلى إعادة مزامنة كاملة من كل فرع.
+        </p>
+      )}
+      {cloud.resync_since && (
+        <ResyncNotice
+          key={cloud.resync_since}
+          storageKey={`arib.resync-done.${view.tenant_id}`}
+          since={cloud.resync_since}
+        />
+      )}
       {running && !cloud.ready && (
         <p className="mt-1 text-sm text-warning">تجهيز المزامنة لم يكتمل بعد.</p>
       )}
@@ -53,5 +72,31 @@ export function CloudCard({ view, canStart }: { view: EntitlementView; canStart:
         </Button>
       )}
     </SubscriptionCard>
+  )
+}
+
+/** Told once per deletion: the browser remembers that the merchant did it. */
+function ResyncNotice({ storageKey, since }: { storageKey: string; since: string }) {
+  const [done, setDone] = useState(() => localStorage.getItem(storageKey) === since)
+  if (done) return null
+  return (
+    <div className="mt-3 rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm">
+      <p className="font-medium">مطلوب إعادة مزامنة كاملة</p>
+      <p className="mt-1 text-foreground/80">
+        حُذفت نسخة بياناتك من خوادمنا أثناء توقف الاشتراك. من إعدادات المزامنة في البرنامج، شغّل في كل
+        فرع «إعادة التهيئة (مزامنة كاملة)» ثم «تمييز الصفوف غير المتتبعة» لتظهر بياناتك السابقة هنا.
+      </p>
+      <Button
+        size="sm"
+        variant="outline"
+        className="mt-3"
+        onClick={() => {
+          localStorage.setItem(storageKey, since)
+          setDone(true)
+        }}
+      >
+        تمت في كل الفروع
+      </Button>
+    </div>
   )
 }

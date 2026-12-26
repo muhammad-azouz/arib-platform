@@ -24,19 +24,20 @@ import (
 
 // Server bundles the dependencies the HTTP handlers need.
 type Server struct {
-	auth    *auth.Service
-	device  *device.Service
-	admin   *admin.Service
-	tenant  *tenant.Service
-	billing *billing.Service
-	catalog *catalog.Service     // set by UseCatalog
-	devices *entitlement.Devices // set by UseDevices
-	grants  *entitlement.Admin   // set by UseEntitlementAdmin
-	rollout *rollout.Service
-	hq      *hq.Service
-	events  *hq.EventBus // in-memory: single API instance (see hq.EventBus)
-	log     *slog.Logger
-	store   scopeResolver // console-RBAC scope resolution only (T104); every other handler goes through a *Service
+	auth      *auth.Service
+	device    *device.Service
+	admin     *admin.Service
+	tenant    *tenant.Service
+	billing   *billing.Service
+	catalog   *catalog.Service     // set by UseCatalog
+	retention *billing.Retention   // set by UseRetention
+	devices   *entitlement.Devices // set by UseDevices
+	grants    *entitlement.Admin   // set by UseEntitlementAdmin
+	rollout   *rollout.Service
+	hq        *hq.Service
+	events    *hq.EventBus // in-memory: single API instance (see hq.EventBus)
+	log       *slog.Logger
+	store     scopeResolver // console-RBAC scope resolution only (T104); every other handler goes through a *Service
 
 	corsOrigins []string
 	otpLimiter  *keyedLimiter
@@ -74,6 +75,10 @@ func New(authSvc *auth.Service, deviceSvc *device.Service, adminSvc *admin.Servi
 // UseCatalog sets the price catalogue behind /v2/admin/catalog. Call it before
 // serving requests.
 func (s *Server) UseCatalog(c *catalog.Service) { s.catalog = c }
+
+// UseRetention sets the service behind the central data of clients whose cloud
+// ended. Call it before serving requests.
+func (s *Server) UseRetention(r *billing.Retention) { s.retention = r }
 
 // UseEntitlementAdmin sets the service behind the admin's changes to an
 // entitlement. Call it before serving requests.
@@ -336,6 +341,10 @@ func (s *Server) Router() http.Handler {
 			r.Use(s.requireAdmin)
 			r.Get("/catalog", s.handleAdminListCatalog)
 			r.Patch("/catalog/{code}", s.handleAdminSetCatalogPrice)
+
+			// Central data of clients whose cloud ended.
+			r.Get("/cloud-data", s.handleAdminLapsedCloudData)
+			r.Post("/tenants/{id}/cloud-data/delete", s.handleAdminDeleteCloudData)
 
 			// Changes to an entitlement outside of invoices. Each needs a
 			// reason, writes an audit record and answers like the GET.

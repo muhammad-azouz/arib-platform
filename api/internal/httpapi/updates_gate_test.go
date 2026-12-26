@@ -39,7 +39,8 @@ func TestUpdatesFeed_GateRules(t *testing.T) {
 	}
 	router := New(nil, nil, nil, nil, nil, nil, nil, nil, nil, slog.New(slog.DiscardHandler), feed, true, signer).Router()
 	get := func(token, file string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("GET", "/updates/lts/win-x64/"+file, nil)
+		// Velopack says which version the PC has.
+		req := httptest.NewRequest("GET", "/updates/lts/win-x64/"+file+"?id=AribONE&localVersion=1.0.0", nil)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -110,6 +111,76 @@ func TestUpdatesFeed_GateRules(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// Older releases stay in the manifest, and the app takes the newest version it is shown, older or
+// not. So the feed shows a PC nothing older than what it has, with two exceptions: the newest
+// release itself (a bad one was pulled, or the PC changed channel), and a build the lease does not
+// include, which refuses to start until an included one is installed.
+func TestUpdatesFeed_NeverOffersADowngrade(t *testing.T) {
+	xml, err := os.ReadFile("../../pkg/licensetoken/testdata/lease_v2_test_key.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := licensetoken.NewSigner(string(xml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed := writeReleases(t, t.TempDir(),
+		"2.3.0 2026-07-01", "2.2.1 2026-05-10 critical", "2.2.0 2026-05-01", "2.1.0 2026-03-01", "2.0.0 2026-01-01")
+	if err := os.MkdirAll(filepath.Join(feed, "canary", "win-x64"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(feed, "canary", "win-x64", "changelog.canary.json"), []byte(
+		`[{"version":"2.4.0-canary.1","publishedAtUtc":"2026-07-10T00:00:00Z"},{"version":"2.4.0-canary.0","publishedAtUtc":"2026-03-10T00:00:00Z"}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	router := New(nil, nil, nil, nil, nil, nil, nil, nil, nil, slog.New(slog.DiscardHandler), feed, true, signer).Router()
+
+	march, april, never := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC), "2.1.0", time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	all := time.Now().AddDate(1, 0, 0)
+	lease := func(l licensetoken.Lease) string { tok, _ := signer.SignLease(l); return tok }
+	legacy := func(until time.Time) string {
+		tok, _ := signer.Sign(licensetoken.Payload{MachineID: "m1", Features: "v1:", HardExpiry: all, RevalidateBy: all, UpdatesUntil: &until})
+		return tok
+	}
+	for _, tc := range []struct {
+		name, token, local string
+		want               []string
+	}{
+		{"lapsed lease goes up to the critical release", lease(licensetoken.Lease{UpdatesUntil: march}), "2.0.0", []string{"2.2.1", "2.1.0", "2.0.0"}},
+		{"lapsed lease on the newest it includes", lease(licensetoken.Lease{UpdatesUntil: march}), "2.2.1", []string{"2.2.1"}},
+		{"refused build: back to the newest included", lease(licensetoken.Lease{UpdatesUntil: march}), "2.3.0", []string{"2.2.1", "2.1.0", "2.0.0"}},
+		{"refused build: back to the granted or critical one", lease(licensetoken.Lease{UpdatesUntil: never, GrantedVersion: &april}), "2.2.0", []string{"2.2.1", "2.1.0", "2.0.0"}},
+		{"lease with updates", lease(licensetoken.Lease{UpdatesUntil: all}), "2.2.0", []string{"2.3.0", "2.2.1", "2.2.0"}},
+		{"lease on a version the feed does not know", lease(licensetoken.Lease{UpdatesUntil: march}), "2.2.5", nil},
+		{"old app, lapsed, keeps what it runs", legacy(march), "2.3.0", nil},
+		{"old app, lapsed, on an included version", legacy(march), "2.2.1", []string{"2.2.1"}},
+		{"old app with updates", legacy(all), "2.2.1", []string{"2.3.0", "2.2.1"}},
+		{"newest release was pulled: as before", legacy(all), "2.4.0", []string{"2.3.0"}},
+		{"refused build from another channel: back to the newest included", lease(licensetoken.Lease{UpdatesUntil: march}), "2.4.0-canary.1", []string{"2.2.1", "2.1.0", "2.0.0"}},
+		{"included build from another channel stays", lease(licensetoken.Lease{UpdatesUntil: march}), "2.4.0-canary.0", nil},
+		{"no version sent (not a Velopack install): only the newest, as before", legacy(all), "", []string{"2.3.0"}},
+		{"no version sent, lapsed", lease(licensetoken.Lease{UpdatesUntil: march}), "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/updates/lts/win-x64/releases.lts.json?localVersion="+tc.local, nil)
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			var doc struct{ Assets []struct{ Version string } }
+			if err := json.Unmarshal(rec.Body.Bytes(), &doc); rec.Code != 200 || err != nil {
+				t.Fatalf("%d %v %s", rec.Code, err, rec.Body)
+			}
+			var got []string
+			for _, a := range doc.Assets {
+				got = append(got, a.Version)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("manifest = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 // Old licenses follow the same rule: a critical release is free for them too.
 func TestV1Validate_CriticalReleaseOnAnOldLicense(t *testing.T) {

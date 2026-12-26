@@ -81,6 +81,7 @@ const ITEM_LABELS: Record<ItemCode, string> = {
   updates_year: 'Updates, one year',
   cloud_branch_month: 'Cloud, one month per branch',
   cloud_branch_year: 'Cloud, one year per branch',
+  old_bill: 'Bill from the old system',
 }
 
 export function itemLabel(code: ItemCode): string {
@@ -135,6 +136,8 @@ const ACTION_LABELS: Record<string, string> = {
   'entitlement.set_modules': 'Changed modules',
   'entitlement.grant_version': 'Granted version',
   'entitlement.release_device': 'Released PC',
+  'tenant.migrate': 'Moved to the new license system',
+  'tenant.migrate_rollback': 'Moved back to the old license system',
   'trial.extend': 'Extended trial',
   'trial.reset': 'Reset trial',
 }

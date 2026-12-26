@@ -38,6 +38,27 @@ func (s *Server) handleEntitlement(w http.ResponseWriter, r *http.Request) {
 		Free          bool `json:"free"`           // the trial's cloud
 		Ready         bool `json:"ready"`          // it has its database
 		FreeAvailable bool `json:"free_available"` // POST trial-cloud has something to do
+
+		// After sync stopped: until when the central data is kept, or that it is
+		// gone. After a renewal: when it had been deleted, so that every branch
+		// must send its data again.
+		DataKeptUntil *time.Time `json:"data_kept_until,omitempty"`
+		DataDeleted   bool       `json:"data_deleted,omitempty"`
+		ResyncSince   *time.Time `json:"resync_since,omitempty"`
+	}
+	cl := cloud{
+		Summary:       billing.Summarize(v.Tenant, nil, now),
+		Free:          entitlement.OnTrialCloud(e),
+		Ready:         v.Tenant.DBName != "",
+		FreeAvailable: billing.CanStartTrialCloud(v.Tenant),
+	}
+	if kept, ok := billing.RetentionOf(v.Tenant, now); ok {
+		if cl.DataDeleted = kept.Deleted; !kept.Deleted {
+			cl.DataKeptUntil = &kept.KeptUntil
+		}
+	}
+	if at, ok := billing.NeedsFullResync(v.Tenant, now); ok {
+		cl.ResyncSince = &at
 	}
 
 	scope := scopeFrom(r.Context())
@@ -52,13 +73,8 @@ func (s *Server) handleEntitlement(w http.ResponseWriter, r *http.Request) {
 		"tenant_id":              v.Tenant.ID,
 		"trial":                  tr,
 		"updates_included_until": entitlement.UpdatesIncludedUntil(e),
-		"cloud": cloud{
-			Summary:       billing.Summarize(v.Tenant, nil, now),
-			Free:          entitlement.OnTrialCloud(e),
-			Ready:         v.Tenant.DBName != "",
-			FreeAvailable: billing.CanStartTrialCloud(v.Tenant),
-		},
-		"branches": branches,
+		"cloud":                  cl,
+		"branches":               branches,
 	})
 }
 

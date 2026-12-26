@@ -28,6 +28,7 @@ const ITEM_LABELS: Record<ItemCode, string> = {
   updates_year: 'سنة تحديثات',
   cloud_branch_month: 'مزامنة شهرية للفرع',
   cloud_branch_year: 'مزامنة سنوية للفرع',
+  old_bill: 'اشتراك المزامنة (النظام السابق)',
 }
 
 export function itemLabel(code: ItemCode): string {

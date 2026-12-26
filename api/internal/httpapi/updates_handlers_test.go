@@ -148,7 +148,7 @@ func TestUpdatesFeedGate(t *testing.T) {
 	})
 
 	t.Run("lapsed token gets filtered manifest", func(t *testing.T) {
-		rec := feedGet(h, "/updates/lts/win-x64/releases.lts.json", lapsedTok)
+		rec := feedGet(h, "/updates/lts/win-x64/releases.lts.json?localVersion=2.0.0", lapsedTok)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
@@ -159,7 +159,7 @@ func TestUpdatesFeedGate(t *testing.T) {
 	})
 
 	t.Run("in-window token gets full manifest", func(t *testing.T) {
-		rec := feedGet(h, "/updates/lts/win-x64/releases.lts.json", freshTok)
+		rec := feedGet(h, "/updates/lts/win-x64/releases.lts.json?localVersion=2.0.0", freshTok)
 		if got := manifestVersions(t, rec.Body.Bytes()); len(got) != 3 {
 			t.Fatalf("manifest = %v, want all 3 assets", got)
 		}
@@ -220,7 +220,7 @@ func TestUpdatesFeedGate(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200 (fail open without changelog)", rec.Code)
 		}
-		rec = feedGet(h, "/updates/lts/win-x64/releases.lts.json", lapsedTok)
+		rec = feedGet(h, "/updates/lts/win-x64/releases.lts.json?localVersion=2.0.0", lapsedTok)
 		if got := manifestVersions(t, rec.Body.Bytes()); len(got) != 3 {
 			t.Fatalf("manifest = %v, want all 3 (fail open)", got)
 		}

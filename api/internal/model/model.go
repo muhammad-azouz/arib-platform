@@ -252,6 +252,37 @@ type Tenant struct {
 	// one. A unique index on it settles two registrations at the same moment.
 	// Older tenants do not have it: their accounts may own several.
 	OnePerAccount bool `bson:"one_per_account,omitempty" json:"-"`
+
+	// CloudData follows the central database after cloud ended. Nil = nothing
+	// happened to it yet.
+	CloudData *CloudData `bson:"cloud_data,omitempty" json:"-"`
+}
+
+// CloudData is what was done about the central database of a tenant whose cloud
+// ended: the warnings, and its deletion. The dates themselves are derived, see
+// billing.RetentionOf.
+type CloudData struct {
+	// StoppedAt is when sync stopped, for the warnings below. If the tenant
+	// renewed since, that date is another one and they no longer count.
+	StoppedAt time.Time     `bson:"stopped_at"`
+	Week      *CloudWarning `bson:"week,omitempty"` // 7 days left
+	Day       *CloudWarning `bson:"day,omitempty"`  // 1 day left
+
+	// DeletingAt is written just before the database is deleted, and DeletedAt
+	// after it. Only the first means that the last try failed or was cut off, so
+	// nobody knows whether the data is still there.
+	DeletingAt *time.Time `bson:"deleting_at,omitempty"`
+	DeletedAt  *time.Time `bson:"deleted_at,omitempty"`
+	// DeletedStop is the StoppedAt the deletion belongs to.
+	DeletedStop *time.Time `bson:"deleted_stop,omitempty"`
+}
+
+// CloudWarning is one email. Claimed is written before it is sent, so two
+// servers never both send it; if the server stops in between, SentAt stays nil
+// and it is not sent again.
+type CloudWarning struct {
+	ClaimedAt time.Time  `bson:"claimed_at"`
+	SentAt    *time.Time `bson:"sent_at,omitempty"`
 }
 
 // Entitlement is everything a tenant has paid for (tasks/spec-license-redesign.md).
@@ -263,6 +294,10 @@ type Entitlement struct {
 	GrantedVersion string             `bson:"granted_version,omitempty"` // free fix for this tenant; empty = none
 	Cloud          *CloudSubscription `bson:"cloud,omitempty"`           // nil = never had cloud
 	PendingBranch  *PendingBranch     `bson:"pending_branch,omitempty"`  // nil = nothing left to claim
+
+	// MigratedAt is when the tenant came from the old license system. Nil for
+	// tenants that started on this one.
+	MigratedAt *time.Time `bson:"migrated_at,omitempty" json:"-"`
 
 	// AppliedLines are the invoice lines that already changed this entitlement.
 	// Each is written in the same update as its effect, which is what makes
@@ -395,6 +430,10 @@ const (
 	ItemUpdatesYear      = "updates_year"
 	ItemCloudBranchMonth = "cloud_branch_month"
 	ItemCloudBranchYear  = "cloud_branch_year"
+
+	// ItemOldBill is a Bill of the old system shown as an invoice line. It is not
+	// in the price list, and its effect is already in the entitlement.
+	ItemOldBill = "old_bill"
 )
 
 // CatalogItem is one line of the price list (not to be confused with Catalog,
@@ -419,7 +458,8 @@ const (
 // Who made an invoice (Invoice.Source).
 const (
 	InvoiceByAdmin   = "manual_admin"
-	InvoiceByConsole = "console" // ordered by the merchant
+	InvoiceByConsole = "console"  // ordered by the merchant
+	InvoiceFromBill  = "old_bill" // copied from a Bill by the migration; ExternalRef is its id
 )
 
 // Invoice is a priced order. Paying it grows the tenant's entitlement
@@ -459,9 +499,10 @@ type InvoiceLine struct {
 	// line of a first branch that is not registered yet.
 	BranchID   string `bson:"branch_id,omitempty"`
 	BranchName string `bson:"branch_name,omitempty"` // as it was when issued
-	// PeriodStart/PeriodEnd are set only on the cloud line of a branch added
+	// PeriodStart/PeriodEnd are set on the cloud line of a branch added
 	// mid-period: it pays for the days left and does not extend the
-	// subscription. Every other cloud line extends it by Qty.
+	// subscription. Every other cloud line extends it by Qty. An ItemOldBill
+	// line has the period of its bill.
 	PeriodStart *time.Time `bson:"period_start,omitempty"`
 	PeriodEnd   *time.Time `bson:"period_end,omitempty"`
 }
@@ -570,4 +611,9 @@ type BranchDevice struct {
 	// unique index gives each one to a single active PC. Empty on tenants
 	// without an entitlement.
 	SlotKey string `bson:"slot_key,omitempty" json:"-"`
+
+	// FromLicense marks a binding that the migration made from an active Device.
+	// If the tenant goes back to the old system the Device is what counts again,
+	// and this is only a copy.
+	FromLicense bool `bson:"from_license,omitempty" json:"-"`
 }

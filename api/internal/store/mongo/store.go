@@ -41,6 +41,7 @@ type Store struct {
 	CatalogItems  *mongo.Collection
 	Invoices      *mongo.Collection
 	Counters      *mongo.Collection // running numbers: _id = what is counted
+	Migrations    *mongo.Collection // package migrate: _id = tenant id
 }
 
 // Connect dials MongoDB, pings it, and returns a Store with collection handles.
@@ -77,6 +78,7 @@ func Connect(ctx context.Context, uri, dbName string) (*Store, error) {
 		CatalogItems:  db.Collection("catalog_items"),
 		Invoices:      db.Collection("invoices"),
 		Counters:      db.Collection("counters"),
+		Migrations:    db.Collection("license_migrations"),
 	}, nil
 }
 

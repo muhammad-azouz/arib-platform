@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,8 @@ type stack struct {
 	router http.Handler
 }
 
+var stacks atomic.Int64 // tests that run at the same time need names of their own
+
 func newStack(t *testing.T, entitlements bool, updatesDir string) *stack {
 	t.Helper()
 	uri := os.Getenv("TEST_MONGO_URI")
@@ -46,7 +49,7 @@ func newStack(t *testing.T, entitlements bool, updatesDir string) *stack {
 		t.Skip("TEST_MONGO_URI not set; skipping Mongo integration tests")
 	}
 	ctx := context.Background()
-	store, err := mongostore.Connect(ctx, uri, fmt.Sprintf("arib_http_test_%d", time.Now().UnixNano()))
+	store, err := mongostore.Connect(ctx, uri, fmt.Sprintf("arib_http_test_%d_%d", time.Now().UnixNano(), stacks.Add(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +71,11 @@ func newStack(t *testing.T, entitlements bool, updatesDir string) *stack {
 		RevalidateAfter: 14 * 24 * time.Hour, HardExpireAfter: 28 * 24 * time.Hour,
 		TrialDuration: 7 * 24 * time.Hour, UpdatesWindow: 150 * 24 * time.Hour,
 	})
-	tenants := tenant.New(store, nil, time.Hour, nil, nil, log)
+	syncKey, err := licensetoken.ParsePrivateKeyXML(string(xml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenants := tenant.New(store, syncKey, time.Hour, nil, nil, log)
 	var registrar entitlement.Registrar
 	if entitlements {
 		tenants.UseTrials(7 * 24 * time.Hour)
@@ -80,6 +87,10 @@ func newStack(t *testing.T, entitlements bool, updatesDir string) *stack {
 	srv := New(auth.NewService(auth.Deps{Store: store, Tokens: tokens}), old, admin.New(store, licenses), tenants,
 		billing.New(store, tenants), nil, nil, store, nil, log, updatesDir, true, signer)
 	srv.UseDevices(devices)
+	srv.UseRetention(billing.NewRetention(store, noMail{t}, func(ctx context.Context, actor, tenantID string) error {
+		_, err := tenants.DropCentralDB(ctx, actor, tenantID)
+		return err
+	}, log))
 	srv.UseEntitlementAdmin(entitlement.NewAdmin(store, 7*24*time.Hour, func(v string) bool { _, ok := resolver.Release(v); return ok }))
 	old.UseEntitlements(devices)
 	return &stack{t: t, ctx: ctx, store: store, signer: signer, tokens: tokens, router: srv.Router()}
@@ -87,6 +98,24 @@ func newStack(t *testing.T, entitlements bool, updatesDir string) *stack {
 
 // call sends a request as an account ("" = no session) and decodes the answer.
 func (s *stack) call(account, method, path string, body any) (int, map[string]any) {
+	s.t.Helper()
+	tok := ""
+	if account != "" {
+		if _, err := s.store.AccountByID(s.ctx, account); err != nil {
+			if err := s.store.InsertAccount(s.ctx, &model.Account{ID: account, Email: account + "@shop.test"}); err != nil {
+				s.t.Fatal(err)
+			}
+		}
+		var err error
+		if tok, err = s.tokens.Issue(account, account+"@shop.test", false); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	return s.send(tok, method, path, body)
+}
+
+// send sends a request with a session token and decodes the answer.
+func (s *stack) send(tok, method, path string, body any) (int, map[string]any) {
 	s.t.Helper()
 	var r io.Reader
 	if body != nil {
@@ -97,16 +126,7 @@ func (s *stack) call(account, method, path string, body any) (int, map[string]an
 		r = strings.NewReader(string(raw))
 	}
 	req := httptest.NewRequest(method, path, r)
-	if account != "" {
-		if _, err := s.store.AccountByID(s.ctx, account); err != nil {
-			if err := s.store.InsertAccount(s.ctx, &model.Account{ID: account, Email: account + "@shop.test"}); err != nil {
-				s.t.Fatal(err)
-			}
-		}
-		tok, err := s.tokens.Issue(account, account+"@shop.test", false)
-		if err != nil {
-			s.t.Fatal(err)
-		}
+	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	rec := httptest.NewRecorder()
@@ -143,6 +163,16 @@ func (s *stack) set(tenantID string, set bson.D) {
 	s.t.Helper()
 	if _, err := s.store.Tenants.UpdateByID(s.ctx, tenantID, bson.D{{Key: "$set", Value: set}}); err != nil {
 		s.t.Fatal(err)
+	}
+}
+
+// noPrice empties the price of items in the price list.
+func (s *stack) noPrice(codes ...string) {
+	s.t.Helper()
+	res, err := s.store.CatalogItems.UpdateMany(s.ctx, bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: codes}}}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "amount", Value: nil}}}})
+	if err != nil || int(res.MatchedCount) != len(codes) {
+		s.t.Fatalf("empty the price of %v: %+v, %v", codes, res, err)
 	}
 }
 

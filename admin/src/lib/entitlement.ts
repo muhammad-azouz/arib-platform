@@ -53,9 +53,12 @@ export function describeLine(l: InvoiceLine): string {
     : isCloud
       ? 'First branch'
       : ''
-  const what = l.PeriodEnd
-    ? `Cloud, days left until ${fmtDate(l.PeriodEnd)}`
-    : itemLabel(l.Code)
+  const what =
+    l.Code === 'old_bill'
+      ? `${itemLabel(l.Code)}, ${fmtDate(l.PeriodStart)} – ${fmtDate(l.PeriodEnd)}`
+      : l.PeriodEnd
+        ? `Cloud, days left until ${fmtDate(l.PeriodEnd)}`
+        : itemLabel(l.Code)
   return `${l.Qty > 1 ? `${l.Qty} × ` : ''}${what}${where ? ` — ${where}` : ''}`
 }
 

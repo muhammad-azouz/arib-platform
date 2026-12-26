@@ -309,6 +309,7 @@ func TestConsoleOrder_Refusals(t *testing.T) {
 		s.want(status, code, "acc_1", "POST", base+"/orders", obj{"lines": lines, "expected_total": total})
 	}
 	for _, code := range []string{"extra_ariblink", "cloud_branch_month", "cloud_branch_year"} {
+		s.noPrice(code)
 		place(409, "no_price", line(code), 1)
 	}
 	place(400, "invalid_line", line("updates_year"), 1000_00) // the trial has none to extend
@@ -352,14 +353,21 @@ func TestConsoleCatalog_OffersOnlyWhatCanBeOrdered(t *testing.T) {
 		return bson.E{Key: "entitlement.cloud", Value: model.CloudSubscription{Interval: model.CloudMonthly, PaidUntil: time.Now().Add(until)}}
 	}
 
-	offers("base_package", "extra_branch", "extra_pc")
+	offers("base_package", "extra_branch", "extra_pc", "extra_ariblink", "cloud_branch_month", "cloud_branch_year")
 	s.set(tenantID, bson.D{paid})
-	offers("extra_branch", "extra_pc", "updates_year")
+	offers("extra_branch", "extra_pc", "extra_ariblink", "updates_year", "cloud_branch_month", "cloud_branch_year")
+	s.set(tenantID, bson.D{paid, cloud(-time.Hour)})
+	offers("extra_branch", "extra_pc", "extra_ariblink", "updates_year", "cloud_branch_month", "cloud_branch_year")
+	s.set(tenantID, bson.D{paid, cloud(time.Hour)})
+	offers("extra_branch", "extra_pc", "extra_ariblink", "cloud_branch_month", "cloud_branch_year")
+
+	// An item without a price is not offered. Neither is a new branch when it
+	// would owe its share of a cloud period that has no price.
+	s.noPrice("extra_ariblink", "cloud_branch_month", "cloud_branch_year")
+	offers("extra_pc")
 	s.set(tenantID, bson.D{paid, cloud(-time.Hour)})
 	offers("extra_branch", "extra_pc", "updates_year")
-	// A new branch would owe its share of a cloud period that has no price.
 	s.set(tenantID, bson.D{paid, cloud(time.Hour)})
-	offers("extra_pc")
 	if _, err := catalog.New(s.store).SetPrice(s.ctx, "cloud_branch_month", 300_00, "a"); err != nil {
 		t.Fatal(err)
 	}
