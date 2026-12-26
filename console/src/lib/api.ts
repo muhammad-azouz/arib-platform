@@ -25,12 +25,15 @@ import type {
   CustomerPurchasesResponse,
   CustomersResponse,
   DeliveryFeeResponse,
+  EntitlementDevice,
+  EntitlementView,
   HqBranchesResponse,
   ImportCustomersResult,
   ImportSuppliersResult,
   InventoryBranchesResponse,
   InventoryProductsResponse,
   InventoryStatusFilter,
+  Invoice,
   MeView,
   Member,
   MovementsResponse,
@@ -44,7 +47,10 @@ import type {
   NewSupplierResult,
   OrderAvailabilityResponse,
   OrderDetailResponse,
+  LicenseOrderLine,
+  OrderQuote,
   OrderShortfall,
+  OrderableItem,
   OrdersResponse,
   PriceChangeInput,
   PriceChangeResult,
@@ -100,9 +106,11 @@ let onLogout: (() => void) | null = null
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  code?: string // machine-readable reason, where the server gives one
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.status = status
+    this.code = code
     this.name = 'ApiError'
   }
 }
@@ -128,6 +136,17 @@ export class RoleAssignedError extends ApiError {
     super(409, message)
     this.count = count
     this.name = 'RoleAssignedError'
+  }
+}
+
+// PlaceOrder's refusal (409): the same thing was ordered before and that invoice
+// is still open. Carries it, so a second click ends where the first one did.
+export class OrderPendingError extends ApiError {
+  invoice: Invoice
+  constructor(message: string, invoice: Invoice) {
+    super(409, message, 'order_pending')
+    this.invoice = invoice
+    this.name = 'OrderPendingError'
   }
 }
 
@@ -163,13 +182,19 @@ export const session = {
 }
 
 async function parseError(res: Response): Promise<string> {
+  return (await toApiError(res)).message
+}
+
+async function toApiError(res: Response): Promise<ApiError> {
+  const fallback = res.statusText || `request failed (${res.status})`
   try {
     const body = await res.json()
-    if (body && typeof body.error === 'string') return body.error
+    const message = typeof body?.error === 'string' ? body.error : fallback
+    if (body?.code === 'order_pending') return new OrderPendingError(message, body.invoice)
+    return new ApiError(res.status, message, body?.code)
   } catch {
-    /* not json */
+    return new ApiError(res.status, fallback) // not json
   }
-  return res.statusText || `request failed (${res.status})`
 }
 
 async function rawFetch(path: string, init: RequestInit): Promise<Response> {
@@ -236,7 +261,7 @@ async function request<T>(
     onLogout?.()
     throw new ApiError(401, 'session expired')
   }
-  if (!res.ok) throw new ApiError(res.status, await parseError(res))
+  if (!res.ok) throw await toApiError(res)
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
 }
@@ -410,6 +435,28 @@ export const api = {
   // recording/voiding bills is an admin-only action (admin app).
   subscription: (tenantId: string) =>
     request<SubscriptionResponse>(`/v1/tenants/${tenantId}/subscription`),
+
+  // License redesign, for tenants with an Entitlement. The server prices an
+  // order; expectedTotal is only what the merchant was shown.
+  entitlement: (tenantId: string) =>
+    request<EntitlementView>(`/v2/tenants/${tenantId}/entitlement`),
+  entitlementDevices: (tenantId: string) =>
+    request<{ devices: EntitlementDevice[] }>(`/v2/tenants/${tenantId}/devices`).then(
+      (r) => r.devices,
+    ),
+  startTrialCloud: (tenantId: string) =>
+    request<EntitlementView>(`/v2/tenants/${tenantId}/trial-cloud`, { method: 'POST' }),
+  invoices: (tenantId: string) =>
+    request<{ invoices: Invoice[] }>(`/v2/tenants/${tenantId}/invoices`).then((r) => r.invoices),
+  orderable: (tenantId: string) =>
+    request<{ items: OrderableItem[] }>(`/v2/tenants/${tenantId}/catalog`).then((r) => r.items),
+  previewOrder: (tenantId: string, lines: LicenseOrderLine[]) =>
+    request<OrderQuote>(`/v2/tenants/${tenantId}/orders/preview`, post({ lines })),
+  placeOrder: (tenantId: string, lines: LicenseOrderLine[], expectedTotal: number) =>
+    request<{ invoice: Invoice }>(
+      `/v2/tenants/${tenantId}/orders`,
+      post({ lines, expected_total: expectedTotal }),
+    ).then((r) => r.invoice),
 
   // HQ reads (freshness-enveloped, via the sync gateway)
   branchActivity: (tenantId: string) =>

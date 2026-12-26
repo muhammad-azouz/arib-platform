@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, session } from './api'
+import { api, ApiError, session } from './api'
 import { qk } from './query'
 import type {
   AckConflictsInput,
@@ -16,6 +16,7 @@ import type {
   NewOrderInput,
   NewProductInput,
   NewSupplierInput,
+  LicenseOrderLine,
   PriceChangeInput,
   PromotionInput,
   PromotionStatusFilter,
@@ -63,6 +64,88 @@ export function useSubscription(tenantId: string | undefined) {
     queryKey: qk.subscription(tenantId ?? ''),
     queryFn: () => api.subscription(tenantId as string),
     enabled: !!tenantId,
+  })
+}
+
+// The admin panel changes these (a payment, an extra slot) while the merchant
+// has the page open, so they are read again on every visit and window focus.
+const alwaysFresh = { staleTime: 0, refetchOnWindowFocus: true } as const
+
+/** Trial, updates, cloud and slots. Only for tenants with an Entitlement. */
+export function useEntitlement(tenantId: string | undefined) {
+  return useQuery({
+    queryKey: qk.entitlement(tenantId ?? ''),
+    queryFn: () => api.entitlement(tenantId as string),
+    enabled: !!tenantId,
+    ...alwaysFresh,
+  })
+}
+
+/** The PCs that hold a slot, in the branches the member may see. */
+export function useEntitlementDevices(tenantId: string | undefined) {
+  return useQuery({
+    queryKey: qk.entitlementDevices(tenantId ?? ''),
+    queryFn: () => api.entitlementDevices(tenantId as string),
+    enabled: !!tenantId,
+    ...alwaysFresh,
+  })
+}
+
+/** Every invoice of the tenant, newest first. */
+export function useInvoices(tenantId: string | undefined) {
+  return useQuery({
+    queryKey: qk.invoices(tenantId ?? ''),
+    queryFn: () => api.invoices(tenantId as string),
+    enabled: !!tenantId,
+    ...alwaysFresh,
+  })
+}
+
+/** What the tenant can order now, with prices. */
+export function useOrderable(tenantId: string) {
+  return useQuery({
+    queryKey: qk.orderable(tenantId),
+    queryFn: () => api.orderable(tenantId),
+    staleTime: 0,
+  })
+}
+
+/** The server's price for an order; null = nothing to price yet. Never cached. */
+export function useOrderQuote(tenantId: string, line: LicenseOrderLine | null) {
+  return useQuery({
+    queryKey: [...qk.license(tenantId), 'quote', line] as const,
+    queryFn: () => api.previewOrder(tenantId, line ? [line] : []),
+    enabled: !!line,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
+}
+
+export function usePlaceOrder(tenantId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ lines, expectedTotal }: { lines: LicenseOrderLine[]; expectedTotal: number }) =>
+      api.placeOrder(tenantId, lines, expectedTotal),
+    // Also after a refusal: it usually means that something here is out of date.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.invoices(tenantId) })
+      void qc.invalidateQueries({ queryKey: qk.orderable(tenantId) })
+    },
+  })
+}
+
+/** Turns on the free cloud of the trial, or retries setting it up. */
+export function useStartTrialCloud(tenantId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.startTrialCloud(tenantId),
+    // Also after a failure: cloud may be on with only its database missing.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.license(tenantId) })
+      void qc.invalidateQueries({ queryKey: qk.subscription(tenantId) })
+      void qc.invalidateQueries({ queryKey: qk.bundle(tenantId) })
+    },
   })
 }
 
@@ -663,6 +746,13 @@ export function useAddBranch(tenantId: string) {
         prev ? { ...prev, Branches: [...(prev.Branches ?? []), branch] } : prev,
       )
       void qc.invalidateQueries({ queryKey: qk.bundle(tenantId) })
+    },
+    onError: (err) => {
+      // The desktop registered the first branch meanwhile. Reading it again lets
+      // the setup wizard move on.
+      if (err instanceof ApiError && err.code === 'branch_limit') {
+        void qc.invalidateQueries({ queryKey: qk.bundle(tenantId) })
+      }
     },
   })
 }

@@ -4,6 +4,7 @@ import type {
   DeviceStatus,
   LicenseStatus,
   LicenseType,
+  ItemCode,
   SubscriptionState,
   TenantStatus,
 } from './types'
@@ -57,11 +58,33 @@ export function tenantStatusTone(s: TenantStatus): Tone {
   return s === 'active' ? 'success' : 'danger'
 }
 
+/**
+ * Wraps a name typed by a client, so an Arabic one does not reorder the text
+ * around it: without this "2 → 1" after it reads as "1 → 2".
+ */
+export function isolate(name: string): string {
+  return `\u2068${name}\u2069`
+}
+
 /** amount is minor units (e.g. piasters); one currency unit = 100 minor units. */
 export function fmtMoney(amountMinor: number, currency: string): string {
   return new Intl.NumberFormat('en', { style: 'currency', currency }).format(
     amountMinor / 100,
   )
+}
+
+const ITEM_LABELS: Record<ItemCode, string> = {
+  base_package: 'Base package',
+  extra_branch: 'Extra branch',
+  extra_pc: 'Extra PC',
+  extra_ariblink: 'Extra AribLink',
+  updates_year: 'Updates, one year',
+  cloud_branch_month: 'Cloud, one month per branch',
+  cloud_branch_year: 'Cloud, one year per branch',
+}
+
+export function itemLabel(code: ItemCode): string {
+  return ITEM_LABELS[code] ?? code
 }
 
 const SUBSCRIPTION_LABELS: Record<SubscriptionState, string> = {
@@ -96,6 +119,24 @@ const ACTION_LABELS: Record<string, string> = {
   force_release: 'Force-released device',
   sign_offline: 'Signed offline string',
   update_client: 'Updated client',
+  extend_updates: 'Changed updates window',
+  update_license_modules: 'Changed license modules',
+  delete_tenant: 'Deleted tenant',
+  drop_tenant_db: 'Dropped sync database',
+  'bill.create': 'Recorded bill',
+  'bill.void': 'Voided bill',
+  'catalog.set_price': 'Changed price',
+  'invoice.issue': 'Issued invoice',
+  'invoice.pay': 'Marked invoice paid',
+  'invoice.retry': 'Retried invoice',
+  'invoice.cancel': 'Cancelled invoice',
+  'entitlement.set_slots': 'Changed slots',
+  'entitlement.move_slot': 'Moved slot',
+  'entitlement.set_modules': 'Changed modules',
+  'entitlement.grant_version': 'Granted version',
+  'entitlement.release_device': 'Released PC',
+  'trial.extend': 'Extended trial',
+  'trial.reset': 'Reset trial',
 }
 
 export function actionLabel(action: string): string {

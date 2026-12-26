@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aribpos/license-api/internal/model"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -37,6 +38,9 @@ type Store struct {
 	Shards        *mongo.Collection
 	Bills         *mongo.Collection
 	TenantMembers *mongo.Collection
+	CatalogItems  *mongo.Collection
+	Invoices      *mongo.Collection
+	Counters      *mongo.Collection // running numbers: _id = what is counted
 }
 
 // Connect dials MongoDB, pings it, and returns a Store with collection handles.
@@ -70,6 +74,9 @@ func Connect(ctx context.Context, uri, dbName string) (*Store, error) {
 		Shards:        db.Collection("shards"),
 		Bills:         db.Collection("bills"),
 		TenantMembers: db.Collection("tenant_members"),
+		CatalogItems:  db.Collection("catalog_items"),
+		Invoices:      db.Collection("invoices"),
+		Counters:      db.Collection("counters"),
 	}, nil
 }
 
@@ -118,6 +125,14 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 
 		// --- Multi-tenant registry ---
 		{s.Tenants, mongo.IndexModel{Keys: bson.D{{Key: "account_id", Value: 1}}}},
+		// One owned tenant per account, for tenants registered since that rule.
+		{s.Tenants, mongo.IndexModel{
+			Keys: bson.D{{Key: "account_id", Value: 1}},
+			Options: options.Index().
+				SetName("account_one_tenant_unique").
+				SetUnique(true).
+				SetPartialFilterExpression(bson.D{{Key: "one_per_account", Value: true}}),
+		}},
 		// Globally-unique central DB name (only for sync-provisioned tenants).
 		{s.Tenants, mongo.IndexModel{
 			Keys: bson.D{{Key: "db_name", Value: 1}},
@@ -134,16 +149,48 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		{s.BranchDevices, mongo.IndexModel{Keys: bson.D{{Key: "branch_id", Value: 1}, {Key: "status", Value: 1}}}},
 		{s.BranchDevices, mongo.IndexModel{Keys: bson.D{{Key: "machine_id", Value: 1}}}},
 		// One active binding per machine per branch (seat dedupe; the seat
-		// COUNT limit is enforced in the service layer).
+		// COUNT limit is enforced in the service layer). tenant_id is part of
+		// the key because PCs waiting for their branch have an empty branch_id.
 		{s.BranchDevices, mongo.IndexModel{
-			Keys: bson.D{{Key: "branch_id", Value: 1}, {Key: "machine_id", Value: 1}},
+			Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "branch_id", Value: 1}, {Key: "machine_id", Value: 1}},
 			Options: options.Index().
-				SetName("branch_machine_active_unique").
+				SetName("tenant_branch_machine_active_unique").
 				SetUnique(true).
 				SetPartialFilterExpression(bson.D{{Key: "status", Value: string("active")}}),
 		}},
+		// One active PC per numbered slot (entitlement.Slots).
+		{s.BranchDevices, mongo.IndexModel{
+			Keys: bson.D{{Key: "slot_key", Value: 1}},
+			Options: options.Index().
+				SetName("slot_active_unique").
+				SetUnique(true).
+				SetPartialFilterExpression(bson.D{
+					{Key: "status", Value: string("active")},
+					{Key: "slot_key", Value: bson.D{{Key: "$exists", Value: true}}},
+				}),
+		}},
+		// Release history of a slot.
+		{s.BranchDevices, mongo.IndexModel{
+			Keys: bson.D{{Key: "slot_key", Value: 1}, {Key: "released_at", Value: 1}},
+			Options: options.Index().
+				SetName("slot_releases").
+				SetPartialFilterExpression(bson.D{{Key: "slot_key", Value: bson.D{{Key: "$exists", Value: true}}}}),
+		}},
 		// Coverage lookups: latest-ending bill per tenant.
 		{s.Bills, mongo.IndexModel{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "ends_at", Value: -1}}}},
+		{s.Invoices, mongo.IndexModel{Keys: bson.D{{Key: "number", Value: 1}}, Options: options.Index().SetUnique(true)}},
+		{s.Invoices, mongo.IndexModel{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "number", Value: -1}}}},
+		// A merchant's order waits for payment once, however often they click.
+		{s.Invoices, mongo.IndexModel{
+			Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "order_key", Value: 1}},
+			Options: options.Index().
+				SetName("pending_order_unique").
+				SetUnique(true).
+				SetPartialFilterExpression(bson.D{
+					{Key: "status", Value: string(model.InvoicePending)},
+					{Key: "source", Value: model.InvoiceByConsole},
+				}),
+		}},
 		// One membership row per (tenant, account) — T13; also the lookup
 		// path every /tenants/{id}/** authorization check hits.
 		{s.TenantMembers, mongo.IndexModel{
@@ -156,5 +203,19 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 			return fmt.Errorf("create index on %s: %w", sp.coll.Name(), err)
 		}
 	}
-	return nil
+	// Replaced by tenant_branch_machine_active_unique above. Dropped only now,
+	// once the new index exists, so seats are never without a unique index.
+	return dropIndexIfExists(ctx, s.BranchDevices, "branch_machine_active_unique")
+}
+
+// dropIndexIfExists removes an index that an older version created. Safe on
+// every startup, including when another instance drops it first.
+func dropIndexIfExists(ctx context.Context, coll *mongo.Collection, name string) error {
+	const indexNotFound = 27
+	err := coll.Indexes().DropOne(ctx, name)
+	var se mongo.ServerError
+	if err == nil || (errors.As(err, &se) && se.HasErrorCode(indexNotFound)) {
+		return nil
+	}
+	return fmt.Errorf("drop index %s on %s: %w", name, coll.Name(), err)
 }

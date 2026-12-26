@@ -99,6 +99,119 @@ func (s *Store) SetTenantDBName(ctx context.Context, id, dbName string, at time.
 	})
 }
 
+// --- entitlement changes from paid invoices ---
+//
+// marker names the invoice line, see applyOnce. All of these return
+// ErrNotFound for a tenant without an entitlement and never create one: its
+// presence is what moves a tenant to the new license system.
+
+// ApplyBasePackage ends the trial and gives the included updates.
+func (s *Store) ApplyBasePackage(ctx context.Context, tenantID, marker string, updatesUntil, at time.Time) error {
+	return s.applyToEntitlement(ctx, tenantID, marker, bson.D{
+		{Key: "entitlement.trial_ends_at", Value: "$$REMOVE"},
+		{Key: "entitlement.updates_until", Value: laterOf("$entitlement.updates_until", updatesUntil)},
+		{Key: "updated_at", Value: at},
+	})
+}
+
+// ApplyUpdates moves updates-until to the given date, unless it is already
+// later.
+func (s *Store) ApplyUpdates(ctx context.Context, tenantID, marker string, updatesUntil, at time.Time) error {
+	return s.applyToEntitlement(ctx, tenantID, marker, bson.D{
+		{Key: "entitlement.updates_until", Value: laterOf("$entitlement.updates_until", updatesUntil)},
+		{Key: "updated_at", Value: at},
+	})
+}
+
+// ApplyCloud adds months to the cloud subscription, counted from its current
+// end or from the given date, whichever is later.
+func (s *Store) ApplyCloud(ctx context.Context, tenantID, marker string, interval model.CloudInterval, from time.Time, months int, at time.Time) error {
+	return s.applyToEntitlement(ctx, tenantID, marker, bson.D{
+		{Key: "entitlement.cloud.interval", Value: interval},
+		{Key: "entitlement.cloud.paid_until", Value: bson.D{{Key: "$dateAdd", Value: bson.D{
+			{Key: "startDate", Value: laterOf("$entitlement.cloud.paid_until", from)},
+			{Key: "unit", Value: "month"},
+			{Key: "amount", Value: months},
+		}}}},
+		{Key: "updated_at", Value: at},
+	})
+}
+
+// StartTrialCloud turns on free cloud until the trial ends. ErrNotFound means
+// the trial is not running at the given time, or the tenant has had cloud. It is
+// one update that reads the end date itself, so a trial extended or paid at the
+// same moment comes either wholly before it or wholly after.
+func (s *Store) StartTrialCloud(ctx context.Context, tenantID string, at time.Time) error {
+	_, err := s.changeEntitlement(ctx, tenantID, bson.D{
+		{Key: "entitlement.trial_ends_at", Value: bson.D{{Key: "$gte", Value: at}}},
+		{Key: "entitlement.cloud", Value: nil},
+	}, mongo.Pipeline{{{Key: "$set", Value: bson.D{
+		{Key: "entitlement.cloud", Value: bson.D{
+			{Key: "interval", Value: model.CloudTrial},
+			{Key: "paid_until", Value: "$entitlement.trial_ends_at"},
+		}},
+		{Key: "updated_at", Value: at},
+	}}}})
+	return err
+}
+
+// NameTenantAfterCompany replaces a placeholder name. A tenant whose name was
+// chosen by the merchant is left alone.
+func (s *Store) NameTenantAfterCompany(ctx context.Context, id, name string, at time.Time) error {
+	_, err := s.Tenants.UpdateOne(ctx,
+		bson.D{{Key: "_id", Value: id}, {Key: "name_placeholder", Value: true}},
+		bson.D{
+			{Key: "$set", Value: bson.D{{Key: "name", Value: name}, {Key: "updated_at", Value: at}}},
+			{Key: "$unset", Value: bson.D{{Key: "name_placeholder", Value: ""}}},
+		})
+	return err
+}
+
+// ReservePendingBranch promises the tenant's pending slots to one branch.
+// ErrNotFound means there is nothing left to promise: of two calls at once
+// only one succeeds.
+func (s *Store) ReservePendingBranch(ctx context.Context, tenantID string, b *model.Branch, at time.Time) error {
+	res, err := s.Tenants.UpdateOne(ctx,
+		bson.D{
+			{Key: "_id", Value: tenantID},
+			{Key: "entitlement.pending_branch", Value: bson.D{{Key: "$type", Value: "object"}}},
+			{Key: "entitlement.pending_branch.claim", Value: nil},
+		},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "entitlement.pending_branch.claim", Value: b},
+			{Key: "updated_at", Value: at},
+		}}})
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ClearPendingBranch removes the pending slots once branchID has them.
+func (s *Store) ClearPendingBranch(ctx context.Context, tenantID, branchID string, at time.Time) error {
+	_, err := s.Tenants.UpdateOne(ctx,
+		bson.D{{Key: "_id", Value: tenantID}, {Key: "entitlement.pending_branch.claim._id", Value: branchID}},
+		bson.D{
+			{Key: "$unset", Value: bson.D{{Key: "entitlement.pending_branch", Value: ""}}},
+			{Key: "$set", Value: bson.D{{Key: "updated_at", Value: at}}},
+		})
+	return err
+}
+
+func (s *Store) applyToEntitlement(ctx context.Context, tenantID, marker string, set bson.D) error {
+	return applyOnce(ctx, s.Tenants,
+		bson.D{{Key: "_id", Value: tenantID}, {Key: "entitlement", Value: bson.D{{Key: "$type", Value: "object"}}}},
+		"entitlement.applied_lines", marker, set)
+}
+
+// laterOf is the later of a stored date, which may be missing, and t.
+func laterOf(field string, t time.Time) bson.D {
+	return bson.D{{Key: "$max", Value: bson.A{field, t}}}
+}
+
 // TenantsWithSync lists every tenant that has a central DB provisioned, i.e. is
 // subscribed to sync (fleet rollout, E3).
 func (s *Store) TenantsWithSync(ctx context.Context) ([]model.Tenant, error) {

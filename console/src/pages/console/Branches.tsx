@@ -17,6 +17,7 @@ import { LoadingState, EmptyState } from '@/components/States'
 import { Freshness } from '@/components/Freshness'
 import { HealthDot } from '@/components/HealthDot'
 import { AddBranchDialog } from '@/components/AddBranchDialog'
+import { OrderDialog } from '@/components/OrderDialog'
 import { RenameBranchDialog } from '@/components/RenameBranchDialog'
 import {
   AddIcon,
@@ -52,7 +53,11 @@ export function Branches() {
   // `canManage` alone since PATCH /branches/{id} is D5d's per-branch
   // allowlist rule, not D5c's blanket refusal, and a scoped manager renaming
   // a branch they can already see is legitimate.
-  const canAddBranch = useCanUnscoped(tenantId, PERM.BranchesManage)
+  const canCreateBranch = useCanUnscoped(tenantId, PERM.BranchesManage)
+  // On the new license system another branch is bought, so it starts as an order.
+  const canOrder = useCanUnscoped(tenantId, PERM.CompanyManage)
+  const byOrder = !!bundle?.Tenant.Entitlement
+  const canAddBranch = byOrder ? canOrder : canCreateBranch
   const [addOpen, setAddOpen] = useState(false)
   const [renaming, setRenaming] = useState<Branch | null>(null)
 
@@ -228,7 +233,14 @@ export function Branches() {
         لأول مرة.
       </p>
 
-      {canAddBranch && (
+      {canAddBranch && byOrder && addOpen && (
+        <OrderDialog
+          tenantId={bundle.Tenant.ID}
+          start={{ code: 'extra_branch' }}
+          onClose={() => setAddOpen(false)}
+        />
+      )}
+      {canAddBranch && !byOrder && (
         <AddBranchDialog
           tenantId={bundle.Tenant.ID}
           companyId={companyId}

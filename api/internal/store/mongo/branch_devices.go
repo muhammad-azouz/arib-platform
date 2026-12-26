@@ -12,8 +12,8 @@ import (
 )
 
 // InsertBranchDevice creates an active branch-seat binding. The unique partial
-// index on (branch_id, machine_id, status=active) rejects double-binding the
-// same machine; the seat-count limit is the service layer's job.
+// index on (tenant_id, branch_id, machine_id, status=active) rejects
+// double-binding the same machine; the seat-count limit is the service layer's job.
 func (s *Store) InsertBranchDevice(ctx context.Context, d *model.BranchDevice) error {
 	_, err := s.BranchDevices.InsertOne(ctx, d)
 	return err
@@ -50,6 +50,85 @@ func (s *Store) CountActiveBranchDevices(ctx context.Context, branchID string) (
 		{Key: "branch_id", Value: branchID},
 		{Key: "status", Value: model.DeviceActive},
 	})
+}
+
+// ActiveBranchDevicesByTenant lists the PCs that hold a slot, in any branch or
+// waiting for one, oldest first.
+func (s *Store) ActiveBranchDevicesByTenant(ctx context.Context, tenantID string) ([]model.BranchDevice, error) {
+	cur, err := s.BranchDevices.Find(ctx,
+		bson.D{{Key: "tenant_id", Value: tenantID}, {Key: "status", Value: model.DeviceActive}},
+		options.Find().SetSort(bson.D{{Key: "bound_at", Value: 1}, {Key: "_id", Value: 1}}))
+	if err != nil {
+		return nil, err
+	}
+	var out []model.BranchDevice
+	return out, cur.All(ctx, &out)
+}
+
+// SetBranchDeviceSlot changes the slot number of an active PC from old ("" =
+// none), reporting false if it no longer has that one. A duplicate-key error
+// means another PC holds the new number.
+func (s *Store) SetBranchDeviceSlot(ctx context.Context, id, old, slotKey string) (bool, error) {
+	var current any = old
+	if old == "" {
+		current = nil // matches a missing field
+	}
+	res, err := s.BranchDevices.UpdateOne(ctx,
+		bson.D{{Key: "_id", Value: id}, {Key: "status", Value: model.DeviceActive}, {Key: "slot_key", Value: current}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "slot_key", Value: slotKey}}}})
+	if err != nil {
+		return false, err
+	}
+	return res.MatchedCount > 0, nil
+}
+
+// AppReleasesOfSlot lists when PCs released a slot themselves after since,
+// oldest first. Released bindings are kept, so they are the history.
+func (s *Store) AppReleasesOfSlot(ctx context.Context, slotKey string, since time.Time) ([]time.Time, error) {
+	cur, err := s.BranchDevices.Find(ctx,
+		bson.D{
+			{Key: "slot_key", Value: slotKey},
+			{Key: "released_by", Value: model.ReleasedByApp},
+			{Key: "released_at", Value: bson.D{{Key: "$gt", Value: since}}},
+		},
+		options.Find().SetSort(bson.D{{Key: "released_at", Value: 1}}))
+	if err != nil {
+		return nil, err
+	}
+	var rows []model.BranchDevice
+	if err := cur.All(ctx, &rows); err != nil {
+		return nil, err
+	}
+	out := make([]time.Time, 0, len(rows))
+	for _, d := range rows {
+		out = append(out, *d.ReleasedAt)
+	}
+	return out, nil
+}
+
+// PlaceBranchDevice moves a PC that was waiting for its branch onto it. It
+// keeps its slot. A PC that is not waiting any more is left alone.
+func (s *Store) PlaceBranchDevice(ctx context.Context, id, branchID string) error {
+	_, err := s.BranchDevices.UpdateOne(ctx,
+		bson.D{{Key: "_id", Value: id}, {Key: "branch_id", Value: ""}, {Key: "status", Value: model.DeviceActive}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "branch_id", Value: branchID}}}})
+	return err
+}
+
+// FreeBranchDevice releases an active PC and records who did it, reporting
+// whether this call was the one that released it.
+func (s *Store) FreeBranchDevice(ctx context.Context, id string, by model.ReleasedBy, at time.Time) (bool, error) {
+	res, err := s.BranchDevices.UpdateOne(ctx,
+		bson.D{{Key: "_id", Value: id}, {Key: "status", Value: model.DeviceActive}},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "status", Value: model.DeviceReleased},
+			{Key: "released_at", Value: at},
+			{Key: "released_by", Value: by},
+		}}})
+	if err != nil {
+		return false, err
+	}
+	return res.MatchedCount > 0, nil
 }
 
 // BranchDevicesByBranch lists all bindings of a branch, newest first.

@@ -98,7 +98,8 @@ Copy `.env.example` to `.env` and fill it in. Key variables:
 | `JWT_SECRET` | 32+ random bytes; signs session access tokens and OAuth state. |
 | `REVALIDATE_AFTER` / `HARD_EXPIRE_AFTER` | Token clocks (default 14d / 28d). |
 | `TRIAL_DURATION` | Free trial length (default 7d). |
-| `RELEASE_COOLDOWN` / `RELEASE_MAX_PER_MONTH` | Self-service rebind throttle. |
+| `ENTITLEMENTS_FOR_NEW_TENANTS` | `true` puts new signups on the new license system (default off). |
+| `RELEASE_COOLDOWN` / `RELEASE_MAX_PER_MONTH` | Self-service rebind throttle (old license system). |
 | `SMTP_*` | OTP email delivery. Leave `SMTP_HOST` empty in dev to log codes instead. |
 | `GOOGLE_*` / `FACEBOOK_*` | OAuth client credentials. A provider with no ID is disabled. |
 | `ADMIN_EMAILS` | Comma-separated emails granted admin access. |
@@ -142,6 +143,32 @@ A session is `{access_token, refresh_token, expires_in}`. Send the access token 
 | POST | `/v1/devices/validate` | `{machine_id}` | Revalidates; returns a fresh token. |
 | POST | `/v1/devices/release` | `{device_id}` | Self-service release (cooldown enforced). |
 
+### Devices, license redesign (`/v2`)
+| Method | Path | Body | Notes |
+|---|---|---|---|
+| POST | `/v2/activate` | `{machine_id, machine_name, os, tenant_id?, branch_id?}` | Session. Needs `devices.activate`; starts the trial of a new merchant. |
+| POST | `/v2/lease` | `{lease, machine_id, company?, branch?}` | No session: the lease is the credential. `company` and `branch` register the PC's local ones. |
+| POST | `/v2/release` | `{lease, machine_id}` | No session. Three times per slot in 30 days. |
+
+Refusals are `{code, error}`. Only `released`, `suspended` and `unknown_binding` mean the PC lost its slot.
+
+### Console, license redesign (`/v2/tenants/{id}`)
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/entitlement` | `branches.view` | `{tenant_id, trial, updates_included_until, cloud, branches}`. A member limited to branches gets only those. |
+| GET | `/devices` | `branches.view` | `{devices}`: PCs that hold a slot, of the member's branches. |
+| GET | `/invoices` | `branches.view` * | `{invoices}`, newest first. `applied: false` on a paid one: not in effect yet. |
+| GET | `/catalog` | `company.manage` * | `{items: [{code, amount, currency}]}`: only what can be ordered now. |
+| POST | `/orders/preview` | `company.manage` * | `{lines}` → `{lines, total, currency}`. Stores nothing. |
+| POST | `/orders` | `company.manage` * | `{lines, expected_total}` → `201 {invoice}`, pending. `409 order_pending` has the open `invoice` for the same order. |
+| POST | `/trial-cloud` | `company.manage` * | No body; answers like `/entitlement`. `503 provision_failed`: call it again. |
+
+\* Also needs a member who is not limited to branches (`403 forbidden_unscoped`).
+
+A line is `{code, qty, branch_id?, branch_name?}`. Refusals are `{code, error}`: `not_migrated`, `invalid_line`,
+`no_price`, `no_company`, `total_changed`, `order_pending`, `no_trial`, `cloud_exists`, `provision_failed`.
+For these tenants `POST /v1/tenants/{id}/devices/{deviceId}/release` answers `409 release_in_app` for a PC in use.
+
 ### Admin (`Authorization` of an `ADMIN_EMAILS` account)
 | Method | Path | Body |
 |---|---|---|
@@ -152,7 +179,31 @@ A session is `{access_token, refresh_token, expires_in}`. Send the access token 
 | POST | `/v1/admin/licenses/{id}/status` | `{status: active\|suspended\|expired}` |
 | POST | `/v1/admin/licenses/{id}/sign-offline` | `{machine_id}` → `{license}` |
 | POST | `/v1/admin/devices/{id}/release` | – (force release) |
-| GET | `/v1/admin/audit` | – |
+| GET | `/v1/admin/audit?account=` | – (newest 200; `account` = one client; each record names its client and branches) |
+
+For a client on the new license system, the `/v1` calls that change licenses, devices, bills and
+branch seats answer `409 entitlement_tenant`.
+
+### Admin, license redesign (`/v2/admin`)
+| Method | Path | Body | Notes |
+|---|---|---|---|
+| GET | `/catalog` | – | Price list. `Amount: null` = no price, cannot be invoiced. |
+| PATCH | `/catalog/{code}` | `{amount}` | Minor units. |
+| POST | `/tenants/{id}/invoices/preview` | `{lines}` | Prices an order, stores nothing. |
+| POST | `/tenants/{id}/invoices` | `{lines, notes?, expected_total?}` | `409 total_changed` if the total is no longer the expected one. |
+| GET | `/tenants/{id}/invoices` | – | |
+| POST | `/invoices/{id}/pay`, `/apply`, `/cancel` | –, –, `{reason}` | `apply` retries a paid invoice. |
+| GET | `/tenants/{id}/entitlement` | – | What the tenant owns, its slots and PCs. |
+| POST | `/tenants/{id}/slots` | `{branch_id, kind, from, to, reason}` | `kind`: `pc` or `ariblink`. Empty `branch_id`: the first branch. |
+| POST | `/tenants/{id}/slots/move` | `{kind, from_branch_id, to_branch_id, from_slots, reason}` | Repeating it finishes a move that stopped halfway. |
+| POST | `/tenants/{id}/modules` | `{modules, reason}` | |
+| POST | `/tenants/{id}/trial/extend` | `{trial_ends_at, reason}` | |
+| POST | `/tenants/{id}/trial/reset` | `{machine_id?, reason}` | `machine_id`: a PC that used its trial elsewhere. |
+| POST | `/tenants/{id}/grant` | `{version, reason}` | |
+| POST | `/tenants/{id}/devices/{deviceId}/release` | `{reason}` | No monthly limit. |
+| GET | `/releases` | – | Versions that can be granted. |
+
+Every change to an entitlement is audited and answers like `GET …/entitlement`. Refusals are `{code, error}`.
 
 ---
 

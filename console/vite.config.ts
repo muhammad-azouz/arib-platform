@@ -16,6 +16,7 @@ export default defineConfig({
     // Leave VITE_API_BASE_URL unset to use these relative paths.
     proxy: {
       '/v1': 'http://127.0.0.1:8080',
+      '/v2': 'http://127.0.0.1:8080',
       '/healthz': 'http://127.0.0.1:8080',
       '/updates': 'http://127.0.0.1:8080',
     },

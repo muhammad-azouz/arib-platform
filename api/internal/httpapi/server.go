@@ -10,7 +10,9 @@ import (
 	"github.com/aribpos/license-api/internal/admin"
 	"github.com/aribpos/license-api/internal/auth"
 	"github.com/aribpos/license-api/internal/billing"
+	"github.com/aribpos/license-api/internal/catalog"
 	"github.com/aribpos/license-api/internal/device"
+	"github.com/aribpos/license-api/internal/entitlement"
 	"github.com/aribpos/license-api/internal/hq"
 	"github.com/aribpos/license-api/internal/rollout"
 	"github.com/aribpos/license-api/internal/tenant"
@@ -27,6 +29,9 @@ type Server struct {
 	admin   *admin.Service
 	tenant  *tenant.Service
 	billing *billing.Service
+	catalog *catalog.Service     // set by UseCatalog
+	devices *entitlement.Devices // set by UseDevices
+	grants  *entitlement.Admin   // set by UseEntitlementAdmin
 	rollout *rollout.Service
 	hq      *hq.Service
 	events  *hq.EventBus // in-memory: single API instance (see hq.EventBus)
@@ -65,6 +70,14 @@ func New(authSvc *auth.Service, deviceSvc *device.Service, adminSvc *admin.Servi
 		tokenVerifier: tokenVerifier,
 	}
 }
+
+// UseCatalog sets the price catalogue behind /v2/admin/catalog. Call it before
+// serving requests.
+func (s *Server) UseCatalog(c *catalog.Service) { s.catalog = c }
+
+// UseEntitlementAdmin sets the service behind the admin's changes to an
+// entitlement. Call it before serving requests.
+func (s *Server) UseEntitlementAdmin(a *entitlement.Admin) { s.grants = a }
 
 // Router returns the configured chi router.
 func (s *Server) Router() http.Handler {
@@ -290,6 +303,59 @@ func (s *Server) Router() http.Handler {
 			// gateway's version; report mixed-version state.
 			r.Post("/rollout", s.handleAdminRollout)
 			r.Get("/schema-report", s.handleAdminSchemaReport)
+		})
+	})
+
+	// License redesign (tasks/spec-license-redesign.md).
+	r.With(apiTimeout).Route("/v2", func(r chi.Router) {
+		// Desktop. Activating takes a signed-in user.
+		r.With(s.requireAuth).Post("/activate", s.handleV2Activate)
+		// These two carry the PC's lease instead of a session.
+		r.Post("/lease", s.handleV2Lease)
+		r.Post("/release", s.handleV2Release)
+
+		// Console. The tenant is in the path, as in /v1: an account can be a
+		// member of several.
+		r.Route("/tenants/{id}", func(r chi.Router) {
+			r.Use(s.requireAuth)
+			r.Use(s.requirePerm)
+			r.Get("/entitlement", s.handleEntitlement)
+			r.Get("/devices", s.handleEntitlementDevices)
+			r.Group(func(r chi.Router) {
+				r.Use(s.requireAllBranches)
+				r.Get("/invoices", s.handleInvoices)
+				r.Get("/catalog", s.handleOrderable)
+				r.Post("/orders/preview", s.handlePreviewOrder)
+				r.Post("/orders", s.handlePlaceOrder)
+				r.Post("/trial-cloud", s.handleStartTrialCloud)
+			})
+		})
+
+		r.Route("/admin", func(r chi.Router) {
+			r.Use(s.requireAuth)
+			r.Use(s.requireAdmin)
+			r.Get("/catalog", s.handleAdminListCatalog)
+			r.Patch("/catalog/{code}", s.handleAdminSetCatalogPrice)
+
+			// Changes to an entitlement outside of invoices. Each needs a
+			// reason, writes an audit record and answers like the GET.
+			r.Get("/tenants/{id}/entitlement", s.handleAdminEntitlement)
+			r.Post("/tenants/{id}/slots", s.handleAdminSetSlots)
+			r.Post("/tenants/{id}/slots/move", s.handleAdminMoveSlot)
+			r.Post("/tenants/{id}/modules", s.handleAdminSetModules)
+			r.Post("/tenants/{id}/trial/extend", s.handleAdminExtendTrial)
+			r.Post("/tenants/{id}/trial/reset", s.handleAdminResetTrial)
+			r.Post("/tenants/{id}/grant", s.handleAdminGrantVersion)
+			r.Post("/tenants/{id}/devices/{deviceId}/release", s.handleAdminReleaseDevice)
+			r.Get("/releases", s.handleAdminReleases)
+
+			// Invoices: issued pending; paying one grows the entitlement.
+			r.Post("/tenants/{id}/invoices/preview", s.handleAdminPreviewInvoice)
+			r.Post("/tenants/{id}/invoices", s.handleAdminIssueInvoice)
+			r.Get("/tenants/{id}/invoices", s.handleAdminListInvoices)
+			r.Post("/invoices/{id}/pay", s.handleAdminPayInvoice)
+			r.Post("/invoices/{id}/apply", s.handleAdminApplyInvoice)
+			r.Post("/invoices/{id}/cancel", s.handleAdminCancelInvoice)
 		})
 	})
 	return r

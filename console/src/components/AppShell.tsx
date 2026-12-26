@@ -21,6 +21,7 @@ import {
   PromotionsIcon,
   ReportsIcon,
   DownloadIcon,
+  LicenseIcon,
   SettingsIcon,
 } from '@/components/icon'
 
@@ -72,6 +73,9 @@ export function AppShell() {
     { to: `${base}/orders`, label: 'الطلبات', icon: OrdersIcon, code: PERM.OrdersView },
     { to: `${base}/reports`, label: 'التقارير', icon: ReportsIcon, code: PERM.ReportsView },
     { to: `${base}/company`, label: 'النشاط التجاري', icon: CompanyIcon },
+    ...(bundle?.Tenant.Entitlement
+      ? [{ to: `${base}/license`, label: 'الترخيص', icon: LicenseIcon, code: PERM.BranchesView }]
+      : []),
     { to: `${base}/download`, label: 'تنزيل التطبيق', icon: DownloadIcon },
     { to: `${base}/settings`, label: 'الإعدادات', icon: SettingsIcon },
   ].filter((item) => !item.code || can(scope, item.code))

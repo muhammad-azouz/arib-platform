@@ -117,7 +117,7 @@ export function Overview() {
                   ? `انتهى الاشتراك، والمزامنة تعمل ضمن فترة سماح حتى ${fmtDate(summary.grace_until)}.`
                   : 'توقفت المزامنة — انتهى الاشتراك ولم يُجدَّد خلال فترة السماح.'
           }
-          to="/billing"
+          to={`/billing?tenant=${t.ID}`}
         />
       )}
 
@@ -259,7 +259,7 @@ export function Overview() {
               ? `حتى ${fmtDate(summary.ends_at)}`
               : undefined
           }
-          to="/billing"
+          to={`/billing?tenant=${t.ID}`}
         />
 
         <StatCard

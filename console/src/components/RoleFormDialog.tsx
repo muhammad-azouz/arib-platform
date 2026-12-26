@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
 import { errorMessage } from '@/lib/auth'
-import { useCreateRole, usePermissions, useUpdateRole } from '@/lib/hooks'
+import { useBundle, useCreateRole, usePermissions, useUpdateRole } from '@/lib/hooks'
 import { PERM } from '@/lib/perm'
 import type { RoleView } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -39,6 +39,8 @@ const SECTIONS: { label: string; view?: string; manage?: string }[] = [
   { label: 'التقارير', view: PERM.ReportsView },
   { label: 'التعارضات', view: PERM.ConflictsView, manage: PERM.ConflictsManage },
   { label: 'النشاط التجاري', manage: PERM.CompanyManage },
+  // Lets a member take one of a branch's PC slots (new license system only).
+  { label: 'تفعيل البرنامج على الأجهزة', manage: PERM.DevicesActivate },
 ]
 const KNOWN_CODES = new Set(
   SECTIONS.flatMap((s) => [s.view, s.manage].filter((c): c is string => !!c)),
@@ -128,7 +130,11 @@ export function RoleFormDialog({
   // static PERM mirror — so a code the server stops returning stops showing
   // up here too, and a code it doesn't yet know a label for still shows
   // (below) rather than vanishing.
-  const catalog = permissionsQuery.data ?? []
+  // devices.activate means nothing on the old license system, so it is left out.
+  const { data: bundle } = useBundle(tenantId)
+  const catalog = (permissionsQuery.data ?? []).filter(
+    (c) => c !== PERM.DevicesActivate || bundle?.Tenant.Entitlement,
+  )
   const catalogSet = new Set(catalog)
   const visibleSections = SECTIONS.filter(
     (s) => (s.view && catalogSet.has(s.view)) || (s.manage && catalogSet.has(s.manage)),

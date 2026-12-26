@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/aribpos/license-api/internal/entitlement"
 	"github.com/aribpos/license-api/internal/hq"
 	"github.com/aribpos/license-api/internal/model"
 	"github.com/aribpos/license-api/internal/perm"
@@ -420,6 +421,7 @@ func (s *Server) handleAdminBranchSeats(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) writeTenantError(w http.ResponseWriter, err error) {
 	switch {
+	case refusedManaged(w, err):
 	case errors.Is(err, tenant.ErrForbiddenScope):
 		writeJSON(w, http.StatusForbidden, map[string]string{
 			"code":  "forbidden_scope",
@@ -451,6 +453,28 @@ func (s *Server) writeTenantError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusConflict, "tenant already has a company (one company per tenant)")
 	case errors.Is(err, tenant.ErrNoCompany):
 		writeErr(w, http.StatusConflict, "register the company before adding branches")
+	case errors.Is(err, entitlement.ErrNotPermitted):
+		writeForbiddenPermission(w, perm.DevicesActivate)
+	case errors.Is(err, entitlement.ErrTrialUsed):
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"code":  "trial_used",
+			"error": "استُخدمت الفترة التجريبية على هذا الجهاز من قبل",
+		})
+	case errors.Is(err, tenant.ErrReleaseInApp):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"code":  "release_in_app",
+			"error": "يتم إلغاء تفعيل الجهاز من البرنامج على الجهاز نفسه — إن تعذّر ذلك تواصل معنا",
+		})
+	case errors.Is(err, tenant.ErrBranchLimit):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"code":  "branch_limit",
+			"error": "كل فروع باقتك مسجلة بالفعل — اطلب فرعًا إضافيًا من صفحة الترخيص في لوحة التحكم",
+		})
+	case errors.Is(err, tenant.ErrTenantExists):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"code":  "tenant_exists",
+			"error": "هذا الحساب لديه منشأة بالفعل",
+		})
 	case errors.Is(err, tenant.ErrOwnerOnly):
 		writeErr(w, http.StatusForbidden, "only the tenant owner can manage members")
 	case errors.Is(err, tenant.ErrAlreadyMember):

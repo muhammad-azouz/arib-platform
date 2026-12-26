@@ -25,6 +25,10 @@ export interface Tenant {
   UpdatedAt: string
   SchemaVersion?: number
   RolloutStatus?: string
+  // Set = the tenant is on the new license system (license page, orders and
+  // invoices); absent = everything works as before. Only its presence matters
+  // here: what it holds comes from GET /v2/tenants/{id}/entitlement.
+  Entitlement?: object
 }
 
 export interface Company {
@@ -124,6 +128,89 @@ export interface Bundle {
   Company: Company | null
   Branches: Branch[] | null
   me: TenantMeView
+}
+
+// --- license redesign (/v2/tenants/{id}, snake_case keys) ---
+
+export interface EntitlementBranch {
+  id: string // empty while pending
+  name: string
+  status: BranchStatus
+  pending: boolean // the first branch, not registered yet
+  pc_slots: number
+  pcs_in_use: number
+  ariblink_slots: number
+}
+
+export interface EntitlementView {
+  tenant_id: string
+  trial: {
+    state: 'none' | 'active' | 'ended' // none = the base package is paid
+    ends_at: string | null
+    days_left: number
+  }
+  updates_included_until: string
+  cloud: SubscriptionSummary & {
+    free: boolean // the trial's cloud: no grace week, never charged
+    ready: boolean // its database is assigned
+    free_available: boolean // startTrialCloud has something to do
+  }
+  branches: EntitlementBranch[] // only those the member may see
+}
+
+export interface EntitlementDevice {
+  id: string
+  branch_id: string // empty while the first branch is pending
+  machine_name: string
+  os: string
+  activated_at: string
+  last_seen_at: string
+}
+
+export type ItemCode =
+  | 'base_package'
+  | 'extra_branch'
+  | 'extra_pc'
+  | 'extra_ariblink'
+  | 'updates_year'
+  | 'cloud_branch_month'
+  | 'cloud_branch_year'
+
+/** Something the tenant can order now. The server decides what is in the list. */
+export interface OrderableItem {
+  code: ItemCode
+  amount: number // minor units
+  currency: string
+}
+
+export interface LicenseOrderLine {
+  code: ItemCode
+  qty: number
+  branch_id?: string // extra_pc, extra_ariblink
+  branch_name?: string // extra_branch
+}
+
+export interface InvoiceLine {
+  code: ItemCode
+  qty: number // cloud: months or years
+  unit_amount: number
+  branch_name: string
+  period_end?: string // the cloud of a branch that joins a running period
+}
+
+export interface OrderQuote {
+  lines: InvoiceLine[]
+  total: number
+  currency: string
+}
+
+export interface Invoice extends OrderQuote {
+  id: string
+  number: number
+  status: 'pending' | 'paid' | 'cancelled'
+  applied: boolean // false on a paid one: not in effect yet
+  created_at: string
+  paid_at?: string
 }
 
 // --- hand-written response maps (snake_case keys) ---

@@ -12,6 +12,7 @@ import { Billing } from '@/pages/Billing'
 import { SetupWizard } from '@/pages/setup/SetupWizard'
 import { Overview } from '@/pages/console/Overview'
 import { Company } from '@/pages/console/Company'
+import { License } from '@/pages/console/License'
 import { Branches } from '@/pages/console/Branches'
 import { BranchDetail } from '@/pages/console/BranchDetail'
 import { Catalog } from '@/pages/console/Catalog'
@@ -68,6 +69,14 @@ export default function App() {
           <Route element={<AppShell />}>
             <Route index element={<Overview />} />
             <Route path="company" element={<Company />} />
+            <Route
+              path="license"
+              element={
+                <RequirePerm code={PERM.BranchesView}>
+                  <License />
+                </RequirePerm>
+              }
+            />
             <Route
               path="branches"
               element={

@@ -24,7 +24,9 @@ type Mailer interface {
 	SendOTP(ctx context.Context, email, code string) error
 }
 
-// TrialProvisioner creates the signup trial license.
+// TrialProvisioner creates the signup trial license of the old license system.
+// It is nil when new tenants get an entitlement: their trial starts with the
+// tenant.
 type TrialProvisioner interface {
 	CreateTrial(ctx context.Context, accountID string) (*model.License, error)
 }
@@ -181,6 +183,9 @@ func (s *Service) findOrCreateAccount(ctx context.Context, email, first, last st
 		return nil, false, err
 	}
 	// New signup: provision the 7-day trial.
+	if s.trials == nil {
+		return acc, true, nil
+	}
 	if _, err := s.trials.CreateTrial(ctx, acc.ID); err != nil {
 		return nil, false, fmt.Errorf("provision trial: %w", err)
 	}

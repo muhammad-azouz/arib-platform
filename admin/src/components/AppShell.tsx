@@ -4,6 +4,7 @@ import {
   LayoutGrid,
   LogOut,
   ScrollText,
+  Tags,
   Users,
   type LucideIcon,
 } from 'lucide-react'
@@ -29,6 +30,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { to: '/', label: 'Overview', icon: LayoutGrid, end: true },
   { to: '/clients', label: 'Clients', icon: Users },
+  { to: '/prices', label: 'Prices', icon: Tags },
   { to: '/schema', label: 'Schema rollout', icon: DatabaseZap },
   { to: '/audit', label: 'Audit log', icon: ScrollText },
 ]

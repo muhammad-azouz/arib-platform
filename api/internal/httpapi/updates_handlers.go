@@ -7,9 +7,9 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/aribpos/license-api/pkg/licensetoken"
+	"github.com/aribpos/license-api/internal/model"
+	"github.com/aribpos/license-api/internal/updates"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -27,10 +27,10 @@ import (
 //     any commercial installer being downloadable without a license.
 //   - releases.{channel}.json — requires a valid license token; the served
 //     manifest is FILTERED to releases published inside the token's
-//     updatesUntil window, so the client's Velopack naturally targets the
-//     newest entitled version.
-//   - *.nupkg — requires a token; 403 when the package's publish date is past
-//     the window (defense in depth behind the filtered manifest).
+//     updatesUntil window, or free for it (updates.Release.CoveredBy), so the
+//     client's Velopack naturally targets the newest entitled version.
+//   - *.nupkg — requires a token; 403 for a release the manifest would hide
+//     (defense in depth behind the filtered manifest).
 //   - anything else (RELEASES-*, assets.*.json) — requires a token; metadata
 //     only, no date check.
 //
@@ -77,25 +77,24 @@ func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tok, ok := s.verifyFeedToken(r)
+	e, ok := s.verifyFeedToken(r)
 	if !ok {
 		writeErr(w, http.StatusUnauthorized, "license token required")
 		return
 	}
 
 	// Grandfathered (no updatesUntil in the token) ⇒ unlimited entitlement.
-	if tok.UpdatesUntil == nil {
+	if e == nil {
 		http.ServeFile(w, r, fp)
 		return
 	}
-	until := *tok.UpdatesUntil
 
 	switch {
 	case base == "releases."+channel+".json":
-		s.serveFilteredManifest(w, fp, filepath.Dir(fp), channel, until)
+		s.serveFilteredManifest(w, fp, channel, *e)
 	case strings.HasSuffix(base, ".nupkg"):
 		if v, found := nupkgVersion(base, channel); found {
-			if date, known := s.publishDate(filepath.Dir(fp), channel, v); known && date.After(until) {
+			if rel, known := channelReleases(fp, channel)[v]; known && !rel.CoveredBy(*e) {
 				writeErr(w, http.StatusForbidden, "version not covered by this license's update plan")
 				return
 			}
@@ -108,26 +107,40 @@ func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request) {
 }
 
 // verifyFeedToken checks the Authorization header carries a validly signed
-// license token. Only the signature is checked — entitlement is independent
+// license token, a v2 lease or an old one, and returns what it says about
+// updates. nil means unlimited. Only the signature is checked — entitlement is independent
 // of license validity (an expired license may still reinstall in-window
 // releases), so hardExpiry/machine binding are deliberately not enforced here.
-func (s *Server) verifyFeedToken(r *http.Request) (licensetoken.Payload, bool) {
+func (s *Server) verifyFeedToken(r *http.Request) (*model.Entitlement, bool) {
 	h := strings.TrimSpace(r.Header.Get("Authorization"))
 	h = strings.TrimPrefix(h, "Bearer ")
 	if h == "" {
-		return licensetoken.Payload{}, false
+		return nil, false
+	}
+	if l, err := s.tokenVerifier.VerifyLease(h); err == nil {
+		e := &model.Entitlement{UpdatesUntil: l.UpdatesUntil}
+		if l.GrantedVersion != nil {
+			e.GrantedVersion = *l.GrantedVersion
+		}
+		if l.CloudPaidUntil != nil {
+			e.Cloud = &model.CloudSubscription{PaidUntil: *l.CloudPaidUntil}
+		}
+		return e, true
 	}
 	p, err := s.tokenVerifier.Verify(h)
 	if err != nil {
-		return licensetoken.Payload{}, false
+		return nil, false
 	}
-	return p, true
+	if p.UpdatesUntil == nil {
+		return nil, true
+	}
+	return &model.Entitlement{UpdatesUntil: *p.UpdatesUntil}, true
 }
 
 // serveFilteredManifest rewrites releases.{channel}.json to only the assets
-// whose version was published inside the entitlement window. Versions unknown
+// whose release the entitlement covers. Versions unknown
 // to the changelog fail open (kept).
-func (s *Server) serveFilteredManifest(w http.ResponseWriter, fp, dir, channel string, until time.Time) {
+func (s *Server) serveFilteredManifest(w http.ResponseWriter, fp, channel string, e model.Entitlement) {
 	raw, err := os.ReadFile(fp)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not found")
@@ -141,14 +154,14 @@ func (s *Server) serveFilteredManifest(w http.ResponseWriter, fp, dir, channel s
 	var assets []json.RawMessage
 	_ = json.Unmarshal(doc["Assets"], &assets)
 
-	dates := s.changelogDates(dir, channel)
+	releases := channelReleases(fp, channel)
 	kept := make([]json.RawMessage, 0, len(assets))
 	for _, a := range assets {
 		var meta struct {
 			Version string `json:"Version"`
 		}
 		if err := json.Unmarshal(a, &meta); err == nil {
-			if date, known := dates[meta.Version]; known && date.After(until) {
+			if rel, known := releases[meta.Version]; known && !rel.CoveredBy(e) {
 				continue
 			}
 		}
@@ -169,32 +182,16 @@ func (s *Server) serveFilteredManifest(w http.ResponseWriter, fp, dir, channel s
 	_, _ = w.Write(out)
 }
 
-// changelogDates loads the channel changelog's version → publish-date map.
+// channelReleases loads the changelog beside a feed file, by version.
 // Missing/malformed changelog yields an empty map — every lookup then fails
 // open, which is the required behavior for pre-changelog feeds.
-func (s *Server) changelogDates(dir, channel string) map[string]time.Time {
-	raw, err := os.ReadFile(filepath.Join(dir, "changelog."+channel+".json"))
-	if err != nil {
-		return nil
-	}
-	var entries []struct {
-		Version        string    `json:"version"`
-		PublishedAtUtc time.Time `json:"publishedAtUtc"`
-	}
-	if err := json.Unmarshal(raw, &entries); err != nil {
-		return nil
-	}
-	m := make(map[string]time.Time, len(entries))
-	for _, e := range entries {
-		m[e.Version] = e.PublishedAtUtc
+func channelReleases(fp, channel string) map[string]updates.Release {
+	list := updates.ReadChangelog(filepath.Join(filepath.Dir(fp), "changelog."+channel+".json"))
+	m := make(map[string]updates.Release, len(list))
+	for _, r := range list {
+		m[r.Version] = r
 	}
 	return m
-}
-
-// publishDate resolves one version's publish date from the changelog.
-func (s *Server) publishDate(dir, channel, version string) (time.Time, bool) {
-	d, ok := s.changelogDates(dir, channel)[version]
-	return d, ok
 }
 
 // nupkgVersion extracts the semver from a Velopack package filename:

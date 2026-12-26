@@ -76,6 +76,11 @@ export interface AuditLog {
   Target?: string
   Meta?: Record<string, unknown> | null
   CreatedAt: string
+  // Whom it is about; empty for a price, or for something deleted since.
+  ClientID: string
+  ClientName: string // the company, or the person if there is none
+  ClientEmail: string
+  Names: Record<string, string> // of the branches and tenants in Meta, by id
 }
 
 export interface Tenant {
@@ -84,8 +89,127 @@ export interface Tenant {
   Name: string
   Status: TenantStatus
   DBName?: string
+  // Present once the tenant is on the new license system; then its old
+  // licenses, devices and bills are only history.
+  Entitlement?: Entitlement
   CreatedAt: string
   UpdatedAt: string
+}
+
+// ---- License redesign: entitlement, price list, invoices (/v2) ----
+
+export type CloudInterval = 'monthly' | 'yearly' | 'trial'
+
+export interface Entitlement {
+  Modules: string[] | null
+  UpdatesUntil: string
+  TrialEndsAt: string | null // null = paid
+  GrantedVersion: string
+  Cloud: { Interval: CloudInterval; PaidUntil: string } | null
+}
+
+export type SlotKind = 'pc' | 'ariblink'
+
+// entitlement.BranchView — the first branch has no id until it is registered.
+export interface BranchSlots {
+  id: string
+  name: string
+  status: 'active' | 'deactivated'
+  pending: boolean
+  pc_slots: number
+  pcs_in_use: number
+  ariblink_slots: number
+}
+
+export interface BranchDevice {
+  ID: string
+  BranchID: string // empty while the first branch is not registered
+  MachineID: string
+  MachineName: string
+  OS: string
+  Status: DeviceStatus
+  BoundAt: string
+  LastSeenAt: string
+  ReleasedAt: string | null
+  ReleasedBy?: 'app' | 'admin' | 'move'
+}
+
+// GET /v2/admin/tenants/{id}/entitlement, and the answer to every change.
+export interface EntitlementView {
+  tenant_id: string
+  entitlement: Entitlement
+  trial: 'none' | 'active' | 'ended'
+  updates_included_until: string // the later of paid updates and cloud
+  cloud: SubscriptionSummary
+  branches: BranchSlots[]
+  devices: BranchDevice[] // active, and released in the last 30 days
+}
+
+export interface Release {
+  version: string
+  publishedAtUtc: string
+  critical: boolean
+}
+
+export type ItemCode =
+  | 'base_package'
+  | 'extra_branch'
+  | 'extra_pc'
+  | 'extra_ariblink'
+  | 'updates_year'
+  | 'cloud_branch_month'
+  | 'cloud_branch_year'
+
+export interface CatalogItem {
+  Code: ItemCode
+  Amount: number | null // minor units; null = no price yet, cannot be invoiced
+  Currency: string
+  UpdatedAt: string
+}
+
+export interface InvoiceLine {
+  Code: ItemCode
+  Qty: number // cloud: months or years
+  UnitAmount: number // minor units
+  BranchID: string
+  BranchName: string
+  PeriodStart: string | null
+  PeriodEnd: string | null // set = the days left of a running cloud period
+}
+
+export interface Invoice {
+  ID: string
+  Number: number
+  TenantID: string
+  Lines: InvoiceLine[]
+  Total: number // minor units
+  Currency: string
+  Status: 'pending' | 'paid' | 'cancelled'
+  Notes: string
+  CreatedBy: string
+  PaidAt: string | null
+  AppliedAt: string | null // null on a paid invoice = did not take effect yet
+  CreatedAt: string
+}
+
+export interface OrderLine {
+  code: ItemCode
+  qty: number
+  branch_id?: string
+  branch_name?: string
+}
+
+export interface InvoicePreview {
+  lines: InvoiceLine[]
+  total: number
+  currency: string
+}
+
+export interface SettleResult {
+  invoice: Invoice
+  apply_err: string
+  provisioned: boolean
+  provision_err: string
 }
 
 export type BillStatus = 'paid' | 'void'

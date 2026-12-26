@@ -70,36 +70,49 @@ func encodePayload(p Payload) string {
 
 // Sign returns the encoded, signed license string for the given payload.
 func (s *Signer) Sign(p Payload) (string, error) {
-	raw := encodePayload(p)
-	digest := sha256.Sum256([]byte(raw))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, s.key, crypto.SHA256, digest[:])
-	if err != nil {
-		return "", fmt.Errorf("sign: %w", err)
-	}
-	return base64.StdEncoding.EncodeToString([]byte(raw)) + "." +
-		base64.StdEncoding.EncodeToString(sig), nil
+	return s.seal([]byte(encodePayload(p)))
 }
 
 // Verify checks the signature on a license string and decodes its payload.
 // It does not check expiry or machine binding — callers decide policy.
 func (s *Signer) Verify(license string) (Payload, error) {
-	parts := strings.Split(license, ".")
-	if len(parts) != 2 {
-		return Payload{}, fmt.Errorf("malformed license: expected 2 segments")
-	}
-	rawBytes, err := base64.StdEncoding.DecodeString(parts[0])
+	raw, err := s.open(license)
 	if err != nil {
-		return Payload{}, fmt.Errorf("decode payload: %w", err)
+		return Payload{}, err
+	}
+	return decodePayload(string(raw))
+}
+
+// seal signs raw and wraps it in the envelope both token formats share.
+func (s *Signer) seal(raw []byte) (string, error) {
+	digest := sha256.Sum256(raw)
+	sig, err := rsa.SignPKCS1v15(rand.Reader, s.key, crypto.SHA256, digest[:])
+	if err != nil {
+		return "", fmt.Errorf("sign: %w", err)
+	}
+	return base64.StdEncoding.EncodeToString(raw) + "." +
+		base64.StdEncoding.EncodeToString(sig), nil
+}
+
+// open checks the envelope's signature and returns the signed bytes.
+func (s *Signer) open(token string) ([]byte, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 2 {
+		return nil, fmt.Errorf("malformed license: expected 2 segments")
+	}
+	raw, err := base64.StdEncoding.DecodeString(parts[0])
+	if err != nil {
+		return nil, fmt.Errorf("decode payload: %w", err)
 	}
 	sig, err := base64.StdEncoding.DecodeString(parts[1])
 	if err != nil {
-		return Payload{}, fmt.Errorf("decode signature: %w", err)
+		return nil, fmt.Errorf("decode signature: %w", err)
 	}
-	digest := sha256.Sum256(rawBytes)
+	digest := sha256.Sum256(raw)
 	if err := rsa.VerifyPKCS1v15(&s.key.PublicKey, crypto.SHA256, digest[:], sig); err != nil {
-		return Payload{}, fmt.Errorf("signature verification failed: %w", err)
+		return nil, fmt.Errorf("signature verification failed: %w", err)
 	}
-	return decodePayload(string(rawBytes))
+	return raw, nil
 }
 
 func decodePayload(raw string) (Payload, error) {

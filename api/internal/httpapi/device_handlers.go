@@ -4,7 +4,11 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/aribpos/license-api/internal/admin"
 	"github.com/aribpos/license-api/internal/device"
+	"github.com/aribpos/license-api/internal/entitlement"
+	"github.com/aribpos/license-api/internal/model"
+	"github.com/aribpos/license-api/internal/perm"
 )
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -14,7 +18,40 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not load account")
 		return
 	}
-	writeJSON(w, http.StatusOK, view)
+	// Tenants on the new license system are shown the way old desktops know them.
+	entitled, err := s.device.Overview(r.Context(), c.Subject)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not load account")
+		return
+	}
+	if len(entitled.Licenses) == 0 {
+		writeJSON(w, http.StatusOK, view)
+		return
+	}
+	if entitled.Owner {
+		view.Licenses, view.Devices = nil, nil
+	}
+	view.Licenses = append(view.Licenses, entitled.Licenses...)
+	devices := []any{}
+	for _, d := range view.Devices {
+		devices = append(devices, d)
+	}
+	for _, d := range entitled.Devices {
+		devices = append(devices, meDevice{Device: d, FindID: d.ID, FindMachineID: d.MachineID, FindMachineName: d.MachineName})
+	}
+	writeJSON(w, http.StatusOK, struct {
+		*admin.ClientView
+		Devices []any `json:"devices"` // replaces the embedded list
+	}{view, devices})
+}
+
+// meDevice adds the names under which old desktops look for their own device.
+// Without them the Deactivate button finds nothing and never frees the slot.
+type meDevice struct {
+	model.Device
+	FindID          string `json:"_id"`
+	FindMachineID   string `json:"machine_id"`
+	FindMachineName string `json:"machine_name"`
 }
 
 func (s *Server) handleBind(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +136,9 @@ func (s *Server) writeDeviceError(w http.ResponseWriter, err error, res *device.
 		writeJSON(w, http.StatusForbidden, body)
 	case errors.Is(err, device.ErrNoLicense):
 		writeErr(w, http.StatusPaymentRequired, "no available license to bind — contact support")
+	case errors.Is(err, device.ErrTrialEnded):
+		// In Arabic because installed desktops show it to the merchant as it is.
+		writeErr(w, http.StatusPaymentRequired, "انتهت الفترة التجريبية. تواصل مع الدعم للاشتراك.")
 	case errors.Is(err, device.ErrTrialUsed):
 		writeErr(w, http.StatusForbidden, "this device has already used a free trial")
 	case errors.Is(err, device.ErrNotBound):
@@ -111,6 +151,10 @@ func (s *Server) writeDeviceError(w http.ResponseWriter, err error, res *device.
 		writeErr(w, http.StatusTooManyRequests, "release limit reached for this period")
 	case errors.Is(err, device.ErrForbidden):
 		writeErr(w, http.StatusForbidden, "device does not belong to this account")
+	case errors.Is(err, entitlement.ErrNotPermitted):
+		writeForbiddenPermission(w, perm.DevicesActivate)
+	case errors.Is(err, entitlement.ErrBranchNotAllowed):
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden_scope", "error": "هذا الفرع خارج نطاق صلاحياتك"})
 	default:
 		writeErr(w, http.StatusInternalServerError, "request failed")
 	}

@@ -56,6 +56,7 @@ export function EditClientDialog({ account, open, onOpenChange }: Props) {
       toast.success('Client updated')
       qc.invalidateQueries({ queryKey: qk.client(account.ID) })
       qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: qk.audit })
       onOpenChange(false)
     },
     onError: (e) => toast.error(errorMessage(e)),

@@ -1,0 +1,23 @@
+[
+  {"name": "updates: released on the last paid instant", "updates_until": "2027-01-10T12:00:00Z", "version": "2.9.0", "released_at": "2027-01-10T12:00:00Z", "allowed": true},
+  {"name": "updates: released one second late", "updates_until": "2027-01-10T12:00:00Z", "version": "2.9.0", "released_at": "2027-01-10T12:00:01Z", "allowed": false},
+  {"name": "updates: same instant written in another time zone", "updates_until": "2027-01-10T12:00:00Z", "version": "2.9.0", "released_at": "2027-01-10T14:00:00+02:00", "allowed": true},
+
+  {"name": "cloud: released on the last paid instant", "updates_until": "2026-01-01T00:00:00Z", "cloud_paid_until": "2027-01-10T12:00:00Z", "version": "2.9.0", "released_at": "2027-01-10T12:00:00Z", "allowed": true},
+  {"name": "cloud: released one second late", "updates_until": "2026-01-01T00:00:00Z", "cloud_paid_until": "2027-01-10T12:00:00Z", "version": "2.9.0", "released_at": "2027-01-10T12:00:01Z", "allowed": false},
+  {"name": "cloud lapsed first: paid updates still count", "updates_until": "2027-01-10T12:00:00Z", "cloud_paid_until": "2026-01-01T00:00:00Z", "version": "2.9.0", "released_at": "2027-01-10T12:00:00Z", "allowed": true},
+
+  {"name": "grant: exactly the granted version", "updates_until": "2026-01-01T00:00:00Z", "granted_version": "2.10.0", "version": "2.10.0", "released_at": "2027-01-10T12:00:00Z", "allowed": true},
+  {"name": "grant: 2.9.0 is older than 2.10.0", "updates_until": "2026-01-01T00:00:00Z", "granted_version": "2.10.0", "version": "2.9.0", "released_at": "2027-01-10T12:00:00Z", "allowed": true},
+  {"name": "grant: 2.10.0 is newer than 2.9.0", "updates_until": "2026-01-01T00:00:00Z", "granted_version": "2.9.0", "version": "2.10.0", "released_at": "2027-01-10T12:00:00Z", "allowed": false},
+  {"name": "grant: the next patch is gated again", "updates_until": "2026-01-01T00:00:00Z", "granted_version": "2.10.0", "version": "2.10.1", "released_at": "2027-01-10T12:00:00Z", "allowed": false},
+  {"name": "grant: a canary comes before its release", "updates_until": "2026-01-01T00:00:00Z", "granted_version": "2.10.0", "version": "2.10.0-canary.1", "released_at": "2027-01-10T12:00:00Z", "allowed": true},
+  {"name": "grant: canary.10 is newer than canary.9", "updates_until": "2026-01-01T00:00:00Z", "granted_version": "2.10.0-canary.9", "version": "2.10.0-canary.10", "released_at": "2027-01-10T12:00:00Z", "allowed": false},
+  {"name": "grant: build metadata is ignored", "updates_until": "2026-01-01T00:00:00Z", "granted_version": "2.10.0", "version": "2.10.0+abc123", "released_at": "2027-01-10T12:00:00Z", "allowed": true},
+  {"name": "grant: an unreadable version is not covered", "updates_until": "2026-01-01T00:00:00Z", "granted_version": "2.10.0", "version": "nightly", "released_at": "2027-01-10T12:00:00Z", "allowed": false},
+  {"name": "grant: an unreadable grant covers nothing", "updates_until": "2026-01-01T00:00:00Z", "granted_version": "latest", "version": "2.10.0", "released_at": "2027-01-10T12:00:00Z", "allowed": false},
+
+  {"name": "critical: runs with nothing paid", "updates_until": "2026-01-01T00:00:00Z", "version": "2.9.0", "released_at": "2027-01-10T12:00:00Z", "critical": true, "allowed": true},
+  {"name": "no rule holds", "updates_until": "2026-01-01T00:00:00Z", "version": "2.9.0", "released_at": "2027-01-10T12:00:00Z", "allowed": false},
+  {"name": "no release date: dev build is allowed", "updates_until": "2026-01-01T00:00:00Z", "version": "2.9.0", "allowed": true}
+]

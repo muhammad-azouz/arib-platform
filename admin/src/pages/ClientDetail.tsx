@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -37,6 +37,9 @@ import type { Device, License, LicenseStatus, Tenant } from '@/lib/types'
 import { PageHeader } from '@/components/PageHeader'
 import { CopyId } from '@/components/CopyId'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { ClientHistoryCard } from '@/components/ClientHistoryCard'
+import { EntitlementCard } from '@/components/EntitlementCard'
+import { InvoicesCard } from '@/components/InvoicesCard'
 import { TenantBillingCard } from '@/components/TenantBillingCard'
 import { AssignLicenseDialog } from '@/components/dialogs/AssignLicenseDialog'
 import { ExtendUpdatesDialog } from '@/components/dialogs/ExtendUpdatesDialog'
@@ -86,6 +89,7 @@ export function ClientDetail() {
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: qk.client(id) })
     qc.invalidateQueries({ queryKey: qk.stats })
+    qc.invalidateQueries({ queryKey: qk.audit })
   }
 
   const statusMutation = useMutation({
@@ -156,6 +160,10 @@ export function ClientDetail() {
   }
 
   const { account, licenses = [], devices = [], tenants = [] } = query.data
+
+  // Once a client is on the new license system, its old licenses and devices are
+  // only history: the server refuses to change them.
+  const onEntitlement = tenants.some((t) => t.Entitlement)
 
   return (
     <div className="animate-rise">
@@ -298,24 +306,36 @@ export function ClientDetail() {
       </Card>
 
       {/* Billing — one card per tenant (T87) */}
-      {tenants.map((t) => (
-        <TenantBillingCard key={t.ID} tenant={t} accountId={account.ID} />
-      ))}
+      {tenants.map((t) =>
+        t.Entitlement ? (
+          <Fragment key={t.ID}>
+            <EntitlementCard tenant={t} />
+            <InvoicesCard tenant={t} accountId={account.ID} />
+          </Fragment>
+        ) : (
+          <TenantBillingCard key={t.ID} tenant={t} accountId={account.ID} />
+        ),
+      )}
+
+      {onEntitlement && <ClientHistoryCard accountId={account.ID} />}
 
       {/* Licenses */}
+      {(!onEntitlement || licenses.length > 0) && (
       <Card className="mb-6 overflow-hidden">
         <CardHeader className="flex-row items-center justify-between">
           <CardTitle className="flex items-center gap-2">
             <KeyRound className="size-4 text-muted-foreground" />
-            Licenses
+            {onEntitlement ? 'Old licenses' : 'Licenses'}
             <span className="text-sm font-normal text-muted-foreground">
               ({licenses.length})
             </span>
           </CardTitle>
-          <Button size="sm" onClick={() => setAssignOpen(true)}>
-            <Plus className="size-4" />
-            Assign
-          </Button>
+          {!onEntitlement && (
+            <Button size="sm" onClick={() => setAssignOpen(true)}>
+              <Plus className="size-4" />
+              Assign
+            </Button>
+          )}
         </CardHeader>
         <CardContent className="p-0">
           {licenses.length === 0 ? (
@@ -370,6 +390,7 @@ export function ClientDetail() {
                         {lic.UpdatesUntil ? fmtDate(lic.UpdatesUntil) : 'Unlimited'}
                       </TableCell>
                       <TableCell>
+                        {!onEntitlement && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" className="size-8">
@@ -423,6 +444,7 @@ export function ClientDetail() {
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
+                        )}
                       </TableCell>
                     </TableRow>
                   )
@@ -432,13 +454,15 @@ export function ClientDetail() {
           )}
         </CardContent>
       </Card>
+      )}
 
       {/* Devices */}
+      {(!onEntitlement || devices.length > 0) && (
       <Card className="overflow-hidden">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <HardDrive className="size-4 text-muted-foreground" />
-            Devices
+            {onEntitlement ? 'Old devices' : 'Devices'}
             <span className="text-sm font-normal text-muted-foreground">
               ({devices?.length ?? 0})
             </span>
@@ -485,7 +509,7 @@ export function ClientDetail() {
                       {dev.ReleaseCount}
                     </TableCell>
                     <TableCell>
-                      {dev.Status === 'active' && (
+                      {dev.Status === 'active' && !onEntitlement && (
                         <Button
                           variant="ghost"
                           size="icon"
@@ -504,6 +528,7 @@ export function ClientDetail() {
           )}
         </CardContent>
       </Card>
+      )}
 
       {/* Dialogs */}
       <EditClientDialog

@@ -150,7 +150,9 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeAuthError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, auth.ErrInvalidCode):
-		writeErr(w, http.StatusUnauthorized, "invalid or expired code")
+		// Shown to the merchant as it is. The word "expired" would make installed
+		// desktops say that the license has expired.
+		writeErr(w, http.StatusUnauthorized, "رمز التحقق غير صحيح أو انتهت مدته. تأكد من الرمز أو اطلب رمزًا جديدًا.")
 	case errors.Is(err, auth.ErrTooManyTries):
 		writeErr(w, http.StatusTooManyRequests, "too many attempts; request a new code")
 	case errors.Is(err, auth.ErrNoEmail):

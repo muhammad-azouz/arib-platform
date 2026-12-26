@@ -14,8 +14,10 @@ import (
 	"github.com/aribpos/license-api/internal/admin"
 	"github.com/aribpos/license-api/internal/auth"
 	"github.com/aribpos/license-api/internal/billing"
+	"github.com/aribpos/license-api/internal/catalog"
 	"github.com/aribpos/license-api/internal/config"
 	"github.com/aribpos/license-api/internal/device"
+	"github.com/aribpos/license-api/internal/entitlement"
 	"github.com/aribpos/license-api/internal/hq"
 	"github.com/aribpos/license-api/internal/httpapi"
 	"github.com/aribpos/license-api/internal/license"
@@ -70,10 +72,11 @@ func main() {
 		TrialDuration:   cfg.TrialDuration,
 		UpdatesWindow:   cfg.UpdatesWindow,
 	})
+	releases := updates.NewResolver(cfg.UpdatesDir)
 	deviceSvc := device.New(store, licenseSvc, device.CooldownPolicy{
 		MinInterval: cfg.ReleaseCooldown,
 		MaxPerMonth: cfg.ReleaseMaxPerMonth,
-	}, updates.NewResolver(cfg.UpdatesDir))
+	}, releases)
 	adminSvc := admin.New(store, licenseSvc)
 	syncKey, err := licensetoken.ParsePrivateKeyXML(cfg.PrivateKeyXML)
 	if err != nil {
@@ -104,6 +107,15 @@ func main() {
 	}, log)
 
 	tenantSvc := tenant.New(store, syncKey, cfg.SyncTokenTTL, nil, mailer, log)
+	signupTrials := auth.TrialProvisioner(licenseSvc)
+	var registrar entitlement.Registrar
+	if cfg.EntitlementsForNewTenants {
+		tenantSvc.UseTrials(cfg.TrialDuration)
+		registrar = tenantSvc
+		signupTrials = nil // the trial starts with the tenant instead
+	}
+	devicesSvc := entitlement.NewDevices(store, signer, registrar)
+	deviceSvc.UseEntitlements(devicesSvc)
 	// T13: backfill owner TenantMember rows for tenants registered before the
 	// membership model existed. Idempotent — cheap to run on every boot.
 	if n, err := tenantSvc.BackfillOwnerMembers(ctx); err != nil {
@@ -138,6 +150,14 @@ func main() {
 	} else if n > 0 {
 		log.Info("backfilled catalog modules", "count", n)
 	}
+	// Price list: adds items that are missing and never touches existing ones.
+	catalogSvc := catalog.New(store)
+	if n, err := catalogSvc.Seed(ctx); err != nil {
+		log.Error("seed price catalogue", "err", err)
+		os.Exit(1)
+	} else if n > 0 {
+		log.Info("seeded price catalogue", "count", n)
+	}
 	billingSvc := billing.New(store, tenantSvc)
 	rolloutSvc := rollout.New(store, tenantSvc, nil)
 	hqSvc := hq.New(store, tenantSvc, nil)
@@ -149,11 +169,17 @@ func main() {
 
 	authSvc := auth.NewService(auth.Deps{
 		Store: store, Tokens: tokenMgr, OAuth: oauth, Mail: mailer,
-		Trials: licenseSvc, IsAdmin: cfg.IsAdmin,
+		Trials: signupTrials, IsAdmin: cfg.IsAdmin,
 		OTPTTL: cfg.OTPTTL, OTPMaxAttempts: cfg.OTPMaxAttempts,
 	})
 
 	srv := httpapi.New(authSvc, deviceSvc, adminSvc, tenantSvc, billingSvc, rolloutSvc, hqSvc, store, cfg.DashboardOrigins, log, cfg.UpdatesDir, cfg.UpdatesAuth, signer)
+	srv.UseCatalog(catalogSvc)
+	srv.UseDevices(devicesSvc)
+	srv.UseEntitlementAdmin(entitlement.NewAdmin(store, cfg.TrialDuration, func(version string) bool {
+		_, known := releases.Release(version)
+		return known
+	}))
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,

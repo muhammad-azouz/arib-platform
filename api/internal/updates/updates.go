@@ -8,6 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/aribpos/license-api/internal/entitlement"
+	"github.com/aribpos/license-api/internal/model"
 )
 
 // Resolver looks up release publish dates from the on-disk update feed
@@ -28,60 +31,80 @@ func NewResolver(dir string) *Resolver {
 	return &Resolver{dir: dir}
 }
 
-type entry struct {
-	Version        string    `json:"version"`
-	PublishedAtUtc time.Time `json:"publishedAtUtc"`
+// Release is one version in a changelog.
+type Release struct {
+	Version     string    `json:"version"`
+	PublishedAt time.Time `json:"publishedAtUtc"`
+	Critical    bool      `json:"critical"` // free for everyone; absent = false
+}
+
+// CoveredBy reports whether a tenant may install and run the release. The feed
+// and the version check on validate both decide with it.
+func (r Release) CoveredBy(e model.Entitlement) bool {
+	return entitlement.MayRun(e, entitlement.Build{Version: r.Version, ReleasedAt: r.PublishedAt, Critical: r.Critical})
 }
 
 // PublishDate returns the publish date of version, if any changelog knows it.
 func (r *Resolver) PublishDate(version string) (time.Time, bool) {
-	if r == nil {
-		return time.Time{}, false
-	}
-	for _, e := range r.entries() {
+	e, ok := r.Release(version)
+	return e.PublishedAt, ok
+}
+
+// Release returns a version's changelog entry, if any changelog knows it.
+func (r *Resolver) Release(version string) (Release, bool) {
+	for _, e := range r.Releases() {
 		if e.Version == version {
-			return e.PublishedAtUtc, true
+			return e, true
 		}
 	}
-	return time.Time{}, false
+	return Release{}, false
 }
 
 // MaxEntitledVersion returns the latest-published version whose publish date
 // is not after until — the "reinstall this or older" hint in the
 // version_not_entitled refusal.
 func (r *Resolver) MaxEntitledVersion(until time.Time) (string, bool) {
-	if r == nil {
-		return "", false
-	}
-	var best entry
-	found := false
-	for _, e := range r.entries() {
-		if e.PublishedAtUtc.After(until) {
-			continue
-		}
-		if !found || e.PublishedAtUtc.After(best.PublishedAtUtc) {
-			best, found = e, true
-		}
-	}
+	best, found := r.Newest(func(e Release) bool { return !e.PublishedAt.After(until) })
 	return best.Version, found
 }
 
-// entries reads every channel changelog fresh on each call — the files are a
+// Newest returns the latest-published release that ok accepts.
+func (r *Resolver) Newest(ok func(Release) bool) (Release, bool) {
+	var best Release
+	found := false
+	for _, e := range r.Releases() {
+		if ok(e) && (!found || e.PublishedAt.After(best.PublishedAt)) {
+			best, found = e, true
+		}
+	}
+	return best, found
+}
+
+// Releases reads every channel changelog fresh on each call — the files are a
 // few KB and bind/validate traffic is low, so no cache invalidation to get
 // wrong when the release script rewrites them.
-func (r *Resolver) entries() []entry {
+func (r *Resolver) Releases() []Release {
+	if r == nil {
+		return nil
+	}
 	matches, _ := filepath.Glob(filepath.Join(r.dir, "*", "*", "changelog.*.json"))
-	var out []entry
+	var out []Release
 	for _, m := range matches {
-		raw, err := os.ReadFile(m)
-		if err != nil {
-			continue
-		}
-		var es []entry
-		if json.Unmarshal(raw, &es) != nil {
-			continue
-		}
-		out = append(out, es...)
+		out = append(out, ReadChangelog(m)...)
+	}
+	return out
+}
+
+// ReadChangelog reads one changelog file. A missing or malformed file has no
+// releases, so every version in it counts as unknown.
+func ReadChangelog(path string) []Release {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []Release
+	if json.Unmarshal(raw, &out) != nil {
+		return nil
 	}
 	return out
 }

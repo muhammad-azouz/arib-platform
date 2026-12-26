@@ -110,6 +110,9 @@ type TrialLedger struct {
 	MachineID string    `bson:"_id"`
 	AccountID string    `bson:"account_id"`
 	UsedAt    time.Time `bson:"used_at"`
+	// TenantID is the trial the machine used. Empty on records written by the
+	// old license system.
+	TenantID string `bson:"tenant_id,omitempty"`
 }
 
 // OTP is a one-time email login code (hashed at rest).
@@ -234,6 +237,69 @@ type Tenant struct {
 	// (console RBAC, spec-console-rbac D1). Embedded rather than a separate
 	// collection — see TenantRole's doc comment for why.
 	Roles []TenantRole `bson:"roles,omitempty"`
+
+	// Entitlement is what the tenant owns. It is also the switch between the
+	// two licensing systems: nil means the tenant is still on License/Bill.
+	// The json tag keeps the name and only hides it while nil, so responses
+	// for those tenants do not change.
+	Entitlement *Entitlement `bson:"entitlement,omitempty" json:",omitempty"`
+
+	// NamePlaceholder is set when a PC was activated before the merchant named
+	// anything. Registering the company replaces the name and clears it.
+	NamePlaceholder bool `bson:"name_placeholder,omitempty" json:"-"`
+
+	// OnePerAccount is set on tenants registered since an account may own only
+	// one. A unique index on it settles two registrations at the same moment.
+	// Older tenants do not have it: their accounts may own several.
+	OnePerAccount bool `bson:"one_per_account,omitempty" json:"-"`
+}
+
+// Entitlement is everything a tenant has paid for (tasks/spec-license-redesign.md).
+// The rules that read it live in package entitlement.
+type Entitlement struct {
+	Modules        []string           `bson:"modules"` // Catalog codes, without ariblink (sold as slots)
+	UpdatesUntil   time.Time          `bson:"updates_until"`
+	TrialEndsAt    *time.Time         `bson:"trial_ends_at,omitempty"`   // nil = paid
+	GrantedVersion string             `bson:"granted_version,omitempty"` // free fix for this tenant; empty = none
+	Cloud          *CloudSubscription `bson:"cloud,omitempty"`           // nil = never had cloud
+	PendingBranch  *PendingBranch     `bson:"pending_branch,omitempty"`  // nil = nothing left to claim
+
+	// AppliedLines are the invoice lines that already changed this entitlement.
+	// Each is written in the same update as its effect, which is what makes
+	// applying an invoice twice harmless.
+	AppliedLines []string `bson:"applied_lines,omitempty" json:"-"`
+}
+
+// CloudInterval is how often a cloud subscription renews.
+type CloudInterval string
+
+const (
+	CloudMonthly CloudInterval = "monthly"
+	CloudYearly  CloudInterval = "yearly"
+	// CloudTrial marks the free cloud a merchant can turn on during the trial.
+	// It stays free, and ends on the same date, if they pay the base package
+	// first. Buying cloud replaces it with a paid interval.
+	CloudTrial CloudInterval = "trial"
+)
+
+// CloudSubscription is the tenant's sync subscription.
+type CloudSubscription struct {
+	Interval  CloudInterval `bson:"interval"`
+	PaidUntil time.Time     `bson:"paid_until"`
+}
+
+// PendingBranch holds the slots of a paid first branch that has no Branch row
+// yet. The first PC to register its local branch takes them.
+type PendingBranch struct {
+	PCSlots       int `bson:"pc_slots"`
+	AribLinkSlots int `bson:"ariblink_slots"`
+
+	// Claim is the branch that is taking these slots. It is stored first, so a
+	// claim that stops halfway can be finished by whoever comes next.
+	Claim *Branch `bson:"claim,omitempty" json:"-"`
+
+	// SlotRev works as Branch.SlotRev, until the branch exists.
+	SlotRev int64 `bson:"slot_rev,omitempty" json:"-"`
 }
 
 // MemberRole is a TenantMember's permission level within a tenant.
@@ -320,6 +386,86 @@ type Bill struct {
 	UpdatedAt   time.Time  `bson:"updated_at"`
 }
 
+// Price list codes. Each one is a line an invoice can carry.
+const (
+	ItemBasePackage      = "base_package"
+	ItemExtraBranch      = "extra_branch"
+	ItemExtraPC          = "extra_pc"
+	ItemExtraAribLink    = "extra_ariblink"
+	ItemUpdatesYear      = "updates_year"
+	ItemCloudBranchMonth = "cloud_branch_month"
+	ItemCloudBranchYear  = "cloud_branch_year"
+)
+
+// CatalogItem is one line of the price list (not to be confused with Catalog,
+// the module list).
+type CatalogItem struct {
+	Code      string    `bson:"_id"`
+	Amount    *int64    `bson:"amount"`   // minor units (e.g. piasters); nil = no price yet, cannot be ordered
+	Currency  string    `bson:"currency"` // ISO code, e.g. "EGP"
+	UpdatedAt time.Time `bson:"updated_at"`
+}
+
+// InvoiceStatus is where an invoice is in its life. Paid and cancelled are
+// both final.
+type InvoiceStatus string
+
+const (
+	InvoicePending   InvoiceStatus = "pending"
+	InvoicePaid      InvoiceStatus = "paid"
+	InvoiceCancelled InvoiceStatus = "cancelled"
+)
+
+// Who made an invoice (Invoice.Source).
+const (
+	InvoiceByAdmin   = "manual_admin"
+	InvoiceByConsole = "console" // ordered by the merchant
+)
+
+// Invoice is a priced order. Paying it grows the tenant's entitlement
+// (entitlement.ApplyInvoice). A paid invoice without AppliedAt is one whose
+// effect is not complete yet and can be applied again safely.
+type Invoice struct {
+	ID          string        `bson:"_id"`    // inv_...
+	Number      int64         `bson:"number"` // running number shown to people
+	TenantID    string        `bson:"tenant_id"`
+	Lines       []InvoiceLine `bson:"lines"`
+	Total       int64         `bson:"total"`    // minor units (e.g. piasters)
+	Currency    string        `bson:"currency"` // ISO code, e.g. "EGP"
+	Status      InvoiceStatus `bson:"status"`
+	Notes       string        `bson:"notes,omitempty"`
+	CreatedBy   string        `bson:"created_by"`             // email of the admin, or of the merchant who ordered
+	Source      string        `bson:"source"`                 // InvoiceByAdmin or InvoiceByConsole; "gateway" later
+	ExternalRef string        `bson:"external_ref,omitempty"` // gateway txn id, future
+	// PaidAt is written before anything is applied, and every date the invoice
+	// grants is counted from it, so applying late or twice gives the same dates.
+	PaidAt    *time.Time `bson:"paid_at,omitempty"`
+	AppliedAt *time.Time `bson:"applied_at,omitempty"` // written last, once every line took effect
+	// OrderKey says what was ordered, so the same order is recognised while its
+	// invoice is still open (billing.PlaceOrder).
+	OrderKey  string    `bson:"order_key,omitempty" json:"-"`
+	CreatedAt time.Time `bson:"created_at"`
+	UpdatedAt time.Time `bson:"updated_at"`
+}
+
+// InvoiceLine is one priced item. UnitAmount is copied from the price list
+// when the invoice is issued and never follows it afterwards.
+type InvoiceLine struct {
+	Code       string `bson:"code"`
+	Qty        int    `bson:"qty"` // for cloud lines: months or years
+	UnitAmount int64  `bson:"unit_amount"`
+	// BranchID is the branch the line is for. On an extra_branch line it is the
+	// id the new branch will get. Empty on tenant-wide lines, and on the cloud
+	// line of a first branch that is not registered yet.
+	BranchID   string `bson:"branch_id,omitempty"`
+	BranchName string `bson:"branch_name,omitempty"` // as it was when issued
+	// PeriodStart/PeriodEnd are set only on the cloud line of a branch added
+	// mid-period: it pays for the days left and does not extend the
+	// subscription. Every other cloud line extends it by Qty.
+	PeriodStart *time.Time `bson:"period_start,omitempty"`
+	PeriodEnd   *time.Time `bson:"period_end,omitempty"`
+}
+
 // Company is cloud-authoritative company info, pulled by the app at
 // activation/login and cached locally; never DMS-synced.
 type Company struct {
@@ -333,7 +479,7 @@ type Company struct {
 	UpdatedAt time.Time `bson:"updated_at"`
 }
 
-// Branch is a licensed branch of a company. Seats is the per-branch device
+// Branch is a licensed branch of a company. Seats is the per-branch PC
 // limit; adding/deactivating a branch is a licensing event.
 type Branch struct {
 	ID        string       `bson:"_id"` // GUID (matches the tenant DB row)
@@ -355,6 +501,26 @@ type Branch struct {
 	// branch-health reads skip a gateway round-trip. Nil = never synced.
 	LastSyncAt *time.Time `bson:"last_sync_at,omitempty"`
 
+	// AribLinkSlots is how many AribLink terminals the branch may pair. 0 =
+	// never set, which counts as the default (entitlement.AribLinkSlots).
+	AribLinkSlots int `bson:"ariblink_slots,omitempty" json:",omitempty"`
+
+	// AppliedLines are the invoice lines and slot moves that already added slots
+	// here (see Entitlement.AppliedLines).
+	AppliedLines []string `bson:"applied_lines,omitempty" json:"-"`
+
+	// SlotRev goes up each time a PC takes a slot. An admin lowers the slot count
+	// only if it did not change since the PCs were counted.
+	SlotRev int64 `bson:"slot_rev,omitempty" json:"-"`
+
+	// SlotMove is a slot that left this branch and has not reached its new one
+	// yet. It is stored in the same update that takes the slot away.
+	SlotMove *SlotMove `bson:"slot_move,omitempty" json:"-"`
+
+	// FromPending marks the branch that took the tenant's PendingBranch. PCs
+	// that were waiting for it keep the slots they already hold.
+	FromPending bool `bson:"from_pending,omitempty" json:"-"`
+
 	// ActiveDevices is the live count of seats currently in use. It is computed
 	// in GetBundle and never persisted (bson:"-"); it serializes as JSON
 	// "ActiveDevices", matching the no-json-tags PascalCase convention the
@@ -362,8 +528,31 @@ type Branch struct {
 	ActiveDevices int `bson:"-"`
 }
 
+// SlotMove is one paid slot on its way from one branch to another. It carries
+// all that is needed to finish the move, also by someone else.
+type SlotMove struct {
+	ID       string `bson:"id"`
+	Kind     string `bson:"kind"` // entitlement.SlotKind
+	ToBranch string `bson:"to_branch"`
+	OldFrom  int    `bson:"old_from"` // slots the source had before
+	Actor    string `bson:"actor"`
+	Reason   string `bson:"reason"`
+}
+
+// ReleasedBy records who freed a branch seat.
+type ReleasedBy string
+
+const (
+	ReleasedByApp   ReleasedBy = "app"
+	ReleasedByAdmin ReleasedBy = "admin"
+	// ReleasedByMove means the PC took a slot in another branch instead. It
+	// does not count toward the release limit.
+	ReleasedByMove ReleasedBy = "move"
+)
+
 // BranchDevice binds one PC to a branch seat (the multi-tenant counterpart of
-// Device, which binds a machine to a standalone license).
+// Device, which binds a machine to a standalone license). BranchID is empty
+// while the PC waits for the tenant's PendingBranch to be claimed.
 type BranchDevice struct {
 	ID          string       `bson:"_id"` // bdv_...
 	TenantID    string       `bson:"tenant_id"`
@@ -375,4 +564,10 @@ type BranchDevice struct {
 	BoundAt     time.Time    `bson:"bound_at"`
 	LastSeenAt  time.Time    `bson:"last_seen_at"`
 	ReleasedAt  *time.Time   `bson:"released_at,omitempty"`
+	ReleasedBy  ReleasedBy   `bson:"released_by,omitempty" json:",omitempty"`
+
+	// SlotKey names the numbered slot this PC holds (entitlement.Slots). A
+	// unique index gives each one to a single active PC. Empty on tenants
+	// without an entitlement.
+	SlotKey string `bson:"slot_key,omitempty" json:"-"`
 }

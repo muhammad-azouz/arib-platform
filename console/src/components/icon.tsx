@@ -67,6 +67,7 @@ import {
   MinusSquare,
   RoundTransferHorizontal,
   UserId,
+  Diploma,
 } from '@solar-icons/react'
 
 /** Shared type for any icon component in this module (Solar forward-ref svg). */
@@ -141,6 +142,7 @@ export const DesktopIcon = Monitor
 export const MobileIcon = Smartphone
 export const BillingIcon = Bill
 export const ReceiptIcon = Bill
+export const LicenseIcon = Diploma
 export const WalletIcon = Wallet
 export const DownloadIcon = Download
 export const RuntimeIcon = CodeSquare

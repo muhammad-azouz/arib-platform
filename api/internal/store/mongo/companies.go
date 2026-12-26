@@ -20,6 +20,13 @@ func (s *Store) UpsertCompany(ctx context.Context, c *model.Company) error {
 	return err
 }
 
+// InsertCompany adds a company. A duplicate-key error means its id, or the
+// tenant, already has one.
+func (s *Store) InsertCompany(ctx context.Context, c *model.Company) error {
+	_, err := s.Companies.InsertOne(ctx, c)
+	return err
+}
+
 // CompanyByTenant returns the tenant's single company (D15).
 func (s *Store) CompanyByTenant(ctx context.Context, tenantID string) (*model.Company, error) {
 	var c model.Company
@@ -49,4 +56,3 @@ func (s *Store) CompanyByID(ctx context.Context, id string) (*model.Company, err
 	}
 	return &c, err
 }
-

@@ -33,6 +33,7 @@ export const PERM = {
   ConflictsView: 'conflicts.view',
   ConflictsManage: 'conflicts.manage',
   CompanyManage: 'company.manage',
+  DevicesActivate: 'devices.activate',
 } as const
 export type PermCode = (typeof PERM)[keyof typeof PERM]
 

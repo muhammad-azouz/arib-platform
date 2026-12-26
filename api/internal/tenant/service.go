@@ -18,9 +18,11 @@ import (
 	"time"
 
 	"github.com/aribpos/license-api/internal/billing"
+	"github.com/aribpos/license-api/internal/entitlement"
 	"github.com/aribpos/license-api/internal/idgen"
 	"github.com/aribpos/license-api/internal/membership"
 	"github.com/aribpos/license-api/internal/model"
+	"github.com/aribpos/license-api/internal/perm"
 	mongostore "github.com/aribpos/license-api/internal/store/mongo"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -41,7 +43,11 @@ var (
 	// ErrMembersCannotCreateTenant guards Register: self-serve tenant
 	// creation is an owner-signup path, not something an account that was
 	// ever invited as a member (see model.Account.HasBeenMember) gets to do.
-	ErrMembersCannotCreateTenant = errors.New("accounts invited as a member cannot create their own tenant")
+	ErrMembersCannotCreateTenant = entitlement.ErrMembersCannotCreateTenant
+	// ErrTenantExists: an account owns one tenant. Accounts that owned several
+	// before that rule keep them.
+	ErrTenantExists = errors.New("this account already has a tenant")
+	ErrBranchLimit  = entitlement.ErrBranchLimit
 	// ErrForbiddenScope means a scoped member targeted a branch outside
 	// their allowlist on a control-plane route (rename/bind/release — spec
 	// D5d, T121). Mirrors hq.ErrForbiddenScope's contract and error code so
@@ -52,6 +58,9 @@ var (
 	// no branch identity of its own — company edit, branch creation (spec
 	// D5c, T123). Mirrors hq.ErrForbiddenUnscoped's contract and error code.
 	ErrForbiddenUnscoped = errors.New("forbidden_unscoped")
+	// ErrReleaseInApp means the slot of a PC in use is freed in the app on that
+	// PC, or by the admin (tasks/spec-license-redesign.md).
+	ErrReleaseInApp = errors.New("a PC in use is released from the app on that PC")
 )
 
 // GatewayError marks a failure that came back from a shard gateway rather than
@@ -80,6 +89,9 @@ type Service struct {
 	http    *http.Client
 	mailer  Mailer
 	log     *slog.Logger
+
+	slots *entitlement.Slots
+	trial time.Duration // how long new tenants try the app; 0 = old license system
 }
 
 // New builds a tenant Service. syncKey signs sync tokens (RS256 — the gateway
@@ -99,8 +111,14 @@ func New(store *mongostore.Store, syncKey *rsa.PrivateKey, syncTTL time.Duration
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
-	return &Service{store: store, syncKey: syncKey, syncTTL: syncTTL, http: httpClient, mailer: mailer, log: log}
+	return &Service{store: store, syncKey: syncKey, syncTTL: syncTTL, http: httpClient, mailer: mailer, log: log,
+		slots: entitlement.NewSlots(store)}
 }
+
+// UseTrials puts tenants registered from now on on the new license system,
+// starting with a trial this long (ENTITLEMENTS_FOR_NEW_TENANTS). Call it
+// before serving requests.
+func (s *Service) UseTrials(length time.Duration) { s.trial = length }
 
 // Bundle is everything the app needs at activation/login: the tenant plus its
 // cloud-authoritative company (exactly one per tenant, D15), branches, and
@@ -131,6 +149,32 @@ func (s *Service) Register(ctx context.Context, accountID, name string) (*model.
 	if strings.TrimSpace(name) == "" {
 		return nil, errors.New("tenant name required")
 	}
+	return s.register(ctx, accountID, name, false)
+}
+
+// placeholderName is what a tenant is called until its company is registered.
+const placeholderName = "منشأة جديدة"
+
+// StartTrial gives an account that owns nothing a tenant on trial. The first
+// PC may be activated before the merchant has named anything, so the name is a
+// placeholder. Safe to repeat: it returns the tenant the account already owns.
+func (s *Service) StartTrial(ctx context.Context, accountID string) (*model.Tenant, error) {
+	t, err := s.register(ctx, accountID, placeholderName, true)
+	if !errors.Is(err, ErrTenantExists) {
+		return t, err
+	}
+	owned, err := s.store.TenantsByAccount(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	if len(owned) == 0 {
+		return nil, ErrNotFound
+	}
+	// The call that created it may have stopped before adding the owner.
+	return &owned[0], s.addOwner(ctx, &owned[0])
+}
+
+func (s *Service) register(ctx context.Context, accountID, name string, placeholder bool) (*model.Tenant, error) {
 	acc, err := s.store.AccountByID(ctx, accountID)
 	if err != nil {
 		return nil, err
@@ -147,19 +191,55 @@ func (s *Service) Register(ctx context.Context, accountID, name string) (*model.
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	if s.trial > 0 {
+		if err := s.prepareTrial(ctx, t, placeholder); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.store.InsertTenant(ctx, t); err != nil {
+		if t.OnePerAccount && mongostore.IsDuplicateKey(err) {
+			return nil, ErrTenantExists // registered twice at the same moment
+		}
 		return nil, err
 	}
-	if err := s.store.InsertMember(ctx, &model.TenantMember{
-		ID:        idgen.New("mem"),
-		TenantID:  t.ID,
-		AccountID: accountID,
-		Role:      model.RoleOwner,
-		CreatedAt: now,
-	}); err != nil {
+	if err := s.addOwner(ctx, t); err != nil {
 		return nil, err
 	}
 	return t, nil
+}
+
+// prepareTrial puts a tenant that is about to be created on the new license
+// system. An account with a license from the old one is a customer waiting for
+// migration: a trial would hide what it paid for, so its tenant stays old.
+func (s *Service) prepareTrial(ctx context.Context, t *model.Tenant, placeholder bool) error {
+	owned, err := s.store.TenantsByAccount(ctx, t.AccountID)
+	if err != nil {
+		return err
+	}
+	if len(owned) > 0 {
+		return ErrTenantExists
+	}
+	licenses, err := s.store.LicensesByAccount(ctx, t.AccountID)
+	if err != nil {
+		return err
+	}
+	t.OnePerAccount = true
+	t.NamePlaceholder = placeholder
+	if len(licenses) == 0 {
+		t.Entitlement = entitlement.NewTrial(t.CreatedAt.Add(s.trial))
+	}
+	return nil
+}
+
+func (s *Service) addOwner(ctx context.Context, t *model.Tenant) error {
+	_, err := s.store.InsertMemberIfAbsent(ctx, &model.TenantMember{
+		ID:        idgen.New("mem"),
+		TenantID:  t.ID,
+		AccountID: t.AccountID,
+		Role:      model.RoleOwner,
+		CreatedAt: t.CreatedAt,
+	})
+	return err
 }
 
 // BackfillOwnerMembers ensures every existing tenant's original AccountID has
@@ -245,6 +325,11 @@ func (s *Service) GetBundle(ctx context.Context, accountID, tenantID string) (*B
 	if err != nil {
 		return nil, err
 	}
+	if t.Entitlement != nil && branches == nil {
+		// Old desktops now meet a tenant before its first branch exists, and they
+		// fail on null.
+		branches = []model.Branch{}
+	}
 	// Enrich each branch with its live seat usage (active device count) so the
 	// console can show used-of-limit without a separate devices endpoint.
 	for i := range branches {
@@ -274,7 +359,8 @@ type CompanyInput struct {
 // per tenant). Updates always target the existing company; supplying a
 // different GUID once one exists is rejected.
 func (s *Service) SetCompany(ctx context.Context, accountID, tenantID string, in CompanyInput) (*model.Company, error) {
-	if _, err := s.ownedUnscoped(ctx, accountID, tenantID); err != nil {
+	t, err := s.ownedUnscoped(ctx, accountID, tenantID)
+	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(in.Name) == "" {
@@ -320,6 +406,11 @@ func (s *Service) SetCompany(ctx context.Context, accountID, tenantID string, in
 		}
 		return nil, err
 	}
+	if t.NamePlaceholder {
+		if err := s.store.NameTenantAfterCompany(ctx, tenantID, c.Name, now); err != nil {
+			return nil, err
+		}
+	}
 	return c, nil
 }
 
@@ -340,8 +431,12 @@ type BranchInput struct {
 }
 
 // AddBranch creates a branch under the tenant's company (a licensing event).
+// A tenant with an entitlement pays for branches, so here it can only register
+// the first one, which its entitlement already includes. in.Seats is ignored
+// for it.
 func (s *Service) AddBranch(ctx context.Context, accountID, tenantID string, in BranchInput) (*model.Branch, error) {
-	if _, err := s.ownedUnscoped(ctx, accountID, tenantID); err != nil {
+	t, err := s.ownedUnscoped(ctx, accountID, tenantID)
+	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(in.Name) == "" {
@@ -361,8 +456,15 @@ func (s *Service) AddBranch(ctx context.Context, accountID, tenantID string, in 
 	if err != nil {
 		return nil, err
 	}
-	if existing, err := s.store.BranchByID(ctx, id); err == nil && existing.TenantID != tenantID {
+	existing, err := s.store.BranchByID(ctx, id)
+	if err == nil && existing.TenantID != tenantID {
 		return nil, ErrForbidden
+	}
+	if t.Entitlement != nil {
+		if err != nil && !errors.Is(err, mongostore.ErrNotFound) {
+			return nil, err
+		}
+		return s.addPaidBranch(ctx, tenantID, company.ID, id, existing, in)
 	}
 	seats := in.Seats
 	if seats <= 0 {
@@ -385,41 +487,58 @@ func (s *Service) AddBranch(ctx context.Context, accountID, tenantID string, in 
 	return b, nil
 }
 
+// addPaidBranch registers the branch the tenant's entitlement includes. For a
+// branch that exists it updates the name and contact details and nothing else:
+// replacing it would undo paid slots.
+func (s *Service) addPaidBranch(ctx context.Context, tenantID, companyID, id string, existing *model.Branch, in BranchInput) (*model.Branch, error) {
+	now := time.Now().UTC()
+	name := strings.TrimSpace(in.Name)
+	contact := mongostore.BranchContact{
+		Phone1:  strings.TrimSpace(in.Phone1),
+		Phone2:  strings.TrimSpace(in.Phone2),
+		Phone3:  strings.TrimSpace(in.Phone3),
+		Address: strings.TrimSpace(in.Address),
+	}
+	if existing == nil {
+		return s.slots.ClaimBranch(ctx, model.Branch{
+			ID: id, TenantID: tenantID, CompanyID: companyID, Name: name,
+			Phone1: contact.Phone1, Phone2: contact.Phone2, Phone3: contact.Phone3, Address: contact.Address,
+			CreatedAt: now, UpdatedAt: now,
+		})
+	}
+	if err := s.store.SetBranchName(ctx, id, name, now); err != nil {
+		return nil, err
+	}
+	if err := s.store.SetBranchContact(ctx, id, contact, now); err != nil {
+		return nil, err
+	}
+	return s.store.BranchByID(ctx, id)
+}
+
 // SetBranchContact updates a branch's contact fields (address/phones). Empty
 // strings are treated as "leave unchanged" so a PATCH can touch just one field.
 func (s *Service) SetBranchContact(ctx context.Context, accountID, tenantID, branchID string, in BranchInput) error {
-	b, err := s.ownedBranch(ctx, accountID, tenantID, branchID)
-	if err != nil {
+	if _, err := s.ownedBranch(ctx, accountID, tenantID, branchID); err != nil {
 		return err
 	}
-	if v := strings.TrimSpace(in.Phone1); v != "" {
-		b.Phone1 = v
-	}
-	if v := strings.TrimSpace(in.Phone2); v != "" {
-		b.Phone2 = v
-	}
-	if v := strings.TrimSpace(in.Phone3); v != "" {
-		b.Phone3 = v
-	}
-	if v := strings.TrimSpace(in.Address); v != "" {
-		b.Address = v
-	}
-	b.UpdatedAt = time.Now().UTC()
-	return s.store.UpsertBranch(ctx, b)
+	return s.store.SetBranchContact(ctx, branchID, mongostore.BranchContact{
+		Phone1:  strings.TrimSpace(in.Phone1),
+		Phone2:  strings.TrimSpace(in.Phone2),
+		Phone3:  strings.TrimSpace(in.Phone3),
+		Address: strings.TrimSpace(in.Address),
+	}, time.Now().UTC())
 }
 
 // RenameBranch changes a branch's display name.
 func (s *Service) RenameBranch(ctx context.Context, accountID, tenantID, branchID, name string) error {
-	b, err := s.ownedBranch(ctx, accountID, tenantID, branchID)
-	if err != nil {
+	if _, err := s.ownedBranch(ctx, accountID, tenantID, branchID); err != nil {
 		return err
 	}
-	if strings.TrimSpace(name) == "" {
+	name = strings.TrimSpace(name)
+	if name == "" {
 		return errors.New("branch name required")
 	}
-	b.Name = strings.TrimSpace(name)
-	b.UpdatedAt = time.Now().UTC()
-	return s.store.UpsertBranch(ctx, b)
+	return s.store.SetBranchName(ctx, branchID, name, time.Now().UTC())
 }
 
 // SetBranchStatus activates/deactivates a branch (a licensing event).
@@ -436,6 +555,17 @@ func (s *Service) SetBranchSeats(ctx context.Context, branchID string, seats int
 	if seats < 1 {
 		return errors.New("seats must be >= 1")
 	}
+	b, err := s.store.BranchByID(ctx, branchID)
+	if err != nil {
+		return err
+	}
+	t, err := s.store.TenantByID(ctx, b.TenantID)
+	if err != nil && !errors.Is(err, mongostore.ErrNotFound) {
+		return err
+	}
+	if err == nil && t.Entitlement != nil {
+		return entitlement.ErrManaged // its slots change with a reason: entitlement.Admin
+	}
 	return s.store.SetBranchSeats(ctx, branchID, seats, time.Now().UTC())
 }
 
@@ -447,7 +577,8 @@ func (s *Service) BindDevice(ctx context.Context, accountID, tenantID, branchID,
 	if machineID == "" {
 		return nil, errors.New("machine id required")
 	}
-	if _, err := s.activeTenant(ctx, accountID, tenantID); err != nil {
+	t, err := s.activeTenant(ctx, accountID, tenantID)
+	if err != nil {
 		return nil, err
 	}
 	b, err := s.ownedBranch(ctx, accountID, tenantID, branchID)
@@ -456,6 +587,10 @@ func (s *Service) BindDevice(ctx context.Context, accountID, tenantID, branchID,
 	}
 	if b.Status != model.BranchActive {
 		return nil, ErrBranchInactive
+	}
+
+	if t.Entitlement != nil {
+		return s.bindPaid(ctx, t, accountID, branchID, entitlement.PC{MachineID: machineID, MachineName: machineName, OS: osName})
 	}
 
 	// Idempotent activation.
@@ -495,11 +630,44 @@ func (s *Service) BindDevice(ctx context.Context, accountID, tenantID, branchID,
 	return d, nil
 }
 
+// bindPaid puts a PC in a branch of a tenant that has an entitlement. An old
+// desktop calls this to link its branch for cloud after it was activated, so
+// the PC usually has its slot already and keeps it. Only a PC that has none
+// needs the permission to activate one.
+func (s *Service) bindPaid(ctx context.Context, t *model.Tenant, accountID, branchID string, pc entitlement.PC) (*model.BranchDevice, error) {
+	scope, err := membership.RequireScope(ctx, s.store, t, accountID)
+	if err != nil {
+		return nil, err
+	}
+	held, err := s.slots.Held(ctx, t.ID, pc.MachineID)
+	if err != nil {
+		return nil, err
+	}
+	if held == nil && !scope.Has(perm.DevicesActivate) {
+		return nil, entitlement.ErrNotPermitted
+	}
+	if held != nil && held.BranchID != "" && !scope.AllowsBranch(held.BranchID) {
+		return nil, ErrForbiddenScope // it would take the PC away from that branch
+	}
+	d, err := s.slots.Take(ctx, t.ID, branchID, pc)
+	switch {
+	case errors.Is(err, entitlement.ErrSlotLimit):
+		return nil, ErrSeatLimit
+	case errors.Is(err, entitlement.ErrBranchInactive):
+		return nil, ErrBranchInactive
+	}
+	return d, err
+}
+
 // ReleaseDevice frees a branch seat. The URL carries only a device id, not a
 // branch, so a scoped caller's allowlist is checked against the device's own
 // BranchID (spec D5d, T121) — never a client-supplied one, which would let a
 // scoped member release a device at a branch they cannot otherwise touch by
 // simply omitting a branch from the request.
+//
+// On an entitlement a PC in use is refused (ErrReleaseInApp). Deployed desktops
+// call this too, after moving to another branch, but by then the bind there has
+// released the old binding, and that still answers nil.
 func (s *Service) ReleaseDevice(ctx context.Context, accountID, tenantID, deviceID string) error {
 	d, err := s.store.BranchDeviceByID(ctx, deviceID)
 	if errors.Is(err, mongostore.ErrNotFound) {
@@ -528,6 +696,9 @@ func (s *Service) ReleaseDevice(ctx context.Context, accountID, tenantID, device
 	if d.Status != model.DeviceActive {
 		return nil // already released; idempotent
 	}
+	if t.Entitlement != nil {
+		return ErrReleaseInApp
+	}
 	return s.store.ReleaseBranchDevice(ctx, d.ID, time.Now().UTC())
 }
 
@@ -545,8 +716,8 @@ type IssuedSyncToken struct {
 
 // IssueSyncToken mints the JWT a bound device presents to the DMS gateway
 // (RS256; the gateway verifies with the public key only). Requires an active
-// tenant with a provisioned central DB and paid billing coverage (active,
-// expiring, or within the post-expiry grace week — see package billing), an
+// tenant with a provisioned central DB and paid coverage (active, expiring, or
+// within the post-expiry grace week — see billing.Summarize), an
 // active branch, and an active device binding owned by the caller.
 //
 // Deliberately NOT branch-scoped (spec-console-rbac OQ4, T121): the caller
@@ -567,7 +738,7 @@ func (s *Service) IssueSyncToken(ctx context.Context, accountID, tenantID, devic
 	if err != nil {
 		return nil, err
 	}
-	summary := billing.Derive(bills, time.Now().UTC())
+	summary := billing.Summarize(t, bills, time.Now().UTC())
 	if !billing.SyncAllowed(summary) {
 		return nil, ErrSubscriptionExpired
 	}
@@ -624,14 +795,15 @@ func (s *Service) IssueSyncToken(ctx context.Context, accountID, tenantID, devic
 // derived subscription Summary. Uses owned, not activeTenant — a suspended
 // tenant must still be able to read its own billing state in the console.
 func (s *Service) Subscription(ctx context.Context, accountID, tenantID string) ([]model.Bill, billing.Summary, error) {
-	if _, err := s.owned(ctx, accountID, tenantID); err != nil {
+	t, err := s.owned(ctx, accountID, tenantID)
+	if err != nil {
 		return nil, billing.Summary{}, err
 	}
 	bills, err := s.store.BillsByTenant(ctx, tenantID)
 	if err != nil {
 		return nil, billing.Summary{}, err
 	}
-	return bills, billing.Derive(bills, time.Now().UTC()), nil
+	return bills, billing.Summarize(t, bills, time.Now().UTC()), nil
 }
 
 // OpsClaims is the JWT the fleet-rollout orchestrator presents to the gateway's
@@ -788,10 +960,13 @@ func (s *Service) ProvisionSync(ctx context.Context, tenantID string) (*model.Te
 		if err != nil {
 			return nil, fmt.Errorf("assign shard: %w", err)
 		}
-		if err := s.store.SetTenantShard(ctx, tenantID, shard.ID, now); err != nil {
+		// Two calls at once (a double click) must not end on different shards.
+		if _, err := s.store.AssignShardIfEmpty(ctx, tenantID, shard.ID, now); err != nil {
 			return nil, err
 		}
-		t.ShardID = shard.ID
+		if t, err = s.store.TenantByID(ctx, tenantID); err != nil {
+			return nil, err
+		}
 	}
 
 	dbName := "arib_" + strings.ToLower(strings.TrimPrefix(tenantID, "tnt_"))
@@ -868,6 +1043,9 @@ func (s *Service) DeleteTenant(ctx context.Context, actor, tenantID string) (*De
 		Action: "delete_tenant",
 		Target: tenantID,
 		Meta: map[string]any{
+			// The tenant is gone, so the record says whose it was.
+			"account_id":       t.AccountID,
+			"name":             t.Name,
 			"db_name":          t.DBName,
 			"shard_id":         t.ShardID,
 			"db_dropped":       res.DBDropped,

@@ -83,7 +83,9 @@ func TestCreate_AutoProvisionsUnprovisionedTenant(t *testing.T) {
 	prov := &fakeProvisioner{}
 	svc := New(store, prov)
 
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// A year that started a month ago: running today, and far enough from its
+	// end to be active and not expiring, whenever the test runs.
+	start := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, -1, 0)
 	end := start.AddDate(1, 0, 0)
 	res, err := svc.Create(ctx, tenantID, 500000, "", start, end, "first payment", "owner@arib.com")
 	if err != nil {

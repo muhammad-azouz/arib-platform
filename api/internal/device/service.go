@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/aribpos/license-api/internal/entitlement"
 	"github.com/aribpos/license-api/internal/idgen"
 	"github.com/aribpos/license-api/internal/license"
 	"github.com/aribpos/license-api/internal/model"
@@ -18,6 +19,7 @@ import (
 var (
 	ErrNoLicense       = errors.New("no available license to bind")
 	ErrTrialUsed       = errors.New("this device has already used a free trial")
+	ErrTrialEnded      = errors.New("the free trial has ended")
 	ErrNotBound        = errors.New("no active binding for this device")
 	ErrLicenseInactive = errors.New("license is suspended or expired")
 	ErrCooldown        = errors.New("device was released too recently; try again later")
@@ -50,7 +52,8 @@ type Service struct {
 	store    *mongostore.Store
 	licenses *license.Service
 	cooldown CooldownPolicy
-	versions *updates.Resolver // nil disables the version-entitlement check
+	versions *updates.Resolver    // nil disables the version-entitlement check
+	entitled *entitlement.Devices // set by UseEntitlements; nil = old system only
 }
 
 // New builds a device Service. versions resolves app versions to feed publish
@@ -77,6 +80,12 @@ type Result struct {
 func (s *Service) Bind(ctx context.Context, accountID, machineID, machineName, os, appVersion string) (*Result, error) {
 	if machineID == "" {
 		return nil, errors.New("machine id required")
+	}
+	if s.entitled != nil {
+		pc := entitlement.PC{MachineID: machineID, MachineName: machineName, OS: os}
+		if res, err := s.bindEntitled(ctx, accountID, pc, appVersion); !notEntitled(err) {
+			return res, err
+		}
 	}
 	licenses, err := s.store.LicensesByAccount(ctx, accountID)
 	if err != nil {
@@ -155,6 +164,11 @@ func (s *Service) Bind(ctx context.Context, accountID, machineID, machineName, o
 // Validate re-checks an active binding and returns a fresh token (resetting the
 // revalidate/hard-expiry clocks).
 func (s *Service) Validate(ctx context.Context, accountID, machineID, appVersion string) (*Result, error) {
+	if s.entitled != nil {
+		if res, err := s.validateEntitled(ctx, accountID, machineID, appVersion); !notEntitled(err) {
+			return res, err
+		}
+	}
 	devices, err := s.store.DevicesByAccount(ctx, accountID)
 	if err != nil {
 		return nil, err
@@ -181,6 +195,11 @@ func (s *Service) Validate(ctx context.Context, accountID, machineID, appVersion
 
 // Release frees a seat. selfService enforces the abuse cooldown.
 func (s *Service) Release(ctx context.Context, accountID, deviceID string, selfService bool) error {
+	if s.entitled != nil && selfService {
+		if err := s.releaseEntitled(ctx, accountID, deviceID); !notEntitled(err) {
+			return err
+		}
+	}
 	dev, err := s.store.DeviceByID(ctx, deviceID)
 	if errors.Is(err, mongostore.ErrNotFound) {
 		return ErrNotBound
@@ -245,15 +264,10 @@ func (s *Service) issue(ctx context.Context, l *model.License, d *model.Device, 
 // open for grandfathered licenses (nil UpdatesUntil), old clients (empty
 // appVersion), a disabled resolver and changelog-unknown versions.
 func (s *Service) checkVersionEntitled(l *model.License, appVersion string) error {
-	if l.UpdatesUntil == nil || appVersion == "" {
+	if l.UpdatesUntil == nil {
 		return nil
 	}
-	published, known := s.versions.PublishDate(appVersion)
-	if !known || !published.After(*l.UpdatesUntil) {
-		return nil
-	}
-	maxEntitled, _ := s.versions.MaxEntitledVersion(*l.UpdatesUntil)
-	return &VersionNotEntitledError{UpdatesUntil: *l.UpdatesUntil, MaxEntitledVersion: maxEntitled}
+	return s.checkVersion(model.Entitlement{UpdatesUntil: *l.UpdatesUntil}, *l.UpdatesUntil, appVersion)
 }
 
 // pickLicense chooses a usable license with a free seat, preferring paid over

@@ -22,6 +22,12 @@ export const qk = {
   tenants: ['tenants'] as const,
   bundle: (id: string) => ['bundle', id] as const,
   subscription: (id: string) => ['subscription', id] as const,
+  // Shared 'license' prefix: an order or a payment can change all of these.
+  license: (id: string) => ['license', id] as const,
+  entitlement: (id: string) => ['license', id, 'entitlement'] as const,
+  entitlementDevices: (id: string) => ['license', id, 'devices'] as const,
+  invoices: (id: string) => ['license', id, 'invoices'] as const,
+  orderable: (id: string) => ['license', id, 'orderable'] as const,
   members: (id: string) => ['members', id] as const,
   roles: (id: string) => ['roles', id] as const,
   permissions: (id: string) => ['permissions', id] as const,

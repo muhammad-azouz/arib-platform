@@ -44,6 +44,9 @@ const (
 	ConflictsView    = "conflicts.view"
 	ConflictsManage  = "conflicts.manage"
 	CompanyManage    = "company.manage"
+	// DevicesActivate lets a member activate the app on a PC, which takes one of
+	// the branch's slots (tasks/spec-license-redesign.md).
+	DevicesActivate = "devices.activate"
 )
 
 // All is the full permission catalog (spec D3), in table order. Adding or
@@ -61,6 +64,7 @@ var All = []string{
 	ReportsView,
 	ConflictsView, ConflictsManage,
 	CompanyManage,
+	DevicesActivate,
 }
 
 var catalogSet = func() map[string]bool {

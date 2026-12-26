@@ -111,6 +111,19 @@ func (s *Store) TrialUsed(ctx context.Context, machineID string) (bool, error) {
 	return true, nil
 }
 
+// TrialOf returns the trial a machine used, or ErrNotFound.
+func (s *Store) TrialOf(ctx context.Context, machineID string) (*model.TrialLedger, error) {
+	var l model.TrialLedger
+	err := s.Trials.FindOne(ctx, bson.D{{Key: "_id", Value: machineID}}).Decode(&l)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
 // RecordTrial marks a machine as having used its trial (idempotent).
 func (s *Store) RecordTrial(ctx context.Context, t *model.TrialLedger) error {
 	_, err := s.Trials.InsertOne(ctx, t)

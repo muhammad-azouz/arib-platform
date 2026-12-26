@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aribpos/license-api/internal/entitlement"
 	"github.com/aribpos/license-api/internal/idgen"
 	"github.com/aribpos/license-api/internal/license"
 	"github.com/aribpos/license-api/internal/model"
 	mongostore "github.com/aribpos/license-api/internal/store/mongo"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // Service implements admin operations.
@@ -142,6 +142,9 @@ func (s *Service) AssignLicenses(ctx context.Context, email string, modules []st
 	if err != nil {
 		return nil, err
 	}
+	if err := s.refuseManaged(ctx, acc.ID); err != nil {
+		return nil, err
+	}
 	out := make([]model.License, 0, count)
 	for i := 0; i < count; i++ {
 		l, err := s.licenses.CreatePaid(ctx, acc.ID, modules, seats, expiresAt, "manual_admin", "", adminEmail, notes)
@@ -154,8 +157,40 @@ func (s *Service) AssignLicenses(ctx context.Context, email string, modules []st
 	return out, nil
 }
 
+// refuseManaged returns entitlement.ErrManaged for an account that owns a tenant
+// on the new license system. Its licenses and devices are only history: changing
+// them does nothing, and an offline string would go around the entitlement.
+func (s *Service) refuseManaged(ctx context.Context, accountID string) error {
+	tenants, err := s.store.TenantsByAccount(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	for _, t := range tenants {
+		if t.Entitlement != nil {
+			return entitlement.ErrManaged
+		}
+	}
+	return nil
+}
+
+// refuseManagedLicense is refuseManaged for the owner of a license. A missing
+// license is left to the caller.
+func (s *Service) refuseManagedLicense(ctx context.Context, licenseID string) error {
+	l, err := s.store.LicenseByID(ctx, licenseID)
+	if errors.Is(err, mongostore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.refuseManaged(ctx, l.AccountID)
+}
+
 // SetLicenseStatus suspends or reactivates a license.
 func (s *Service) SetLicenseStatus(ctx context.Context, adminEmail, licenseID string, status model.LicenseStatus) error {
+	if err := s.refuseManagedLicense(ctx, licenseID); err != nil {
+		return err
+	}
 	if err := s.store.SetLicenseStatus(ctx, licenseID, status); err != nil {
 		return err
 	}
@@ -167,6 +202,9 @@ func (s *Service) SetLicenseStatus(ctx context.Context, adminEmail, licenseID st
 // lever — releases published up to the new date become installable). A nil
 // until clears the window: unlimited updates (grandfathered).
 func (s *Service) ExtendUpdates(ctx context.Context, adminEmail, licenseID string, until *time.Time) (*model.License, error) {
+	if err := s.refuseManagedLicense(ctx, licenseID); err != nil {
+		return nil, err
+	}
 	if err := s.store.SetLicenseUpdatesUntil(ctx, licenseID, until); err != nil {
 		return nil, err
 	}
@@ -186,6 +224,9 @@ func (s *Service) ExtendUpdates(ctx context.Context, adminEmail, licenseID strin
 func (s *Service) UpdateLicenseModules(ctx context.Context, adminEmail, licenseID string, modules []string, seats int) (*model.License, error) {
 	before, err := s.store.LicenseByID(ctx, licenseID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseManaged(ctx, before.AccountID); err != nil {
 		return nil, err
 	}
 	if err := s.store.SetLicenseModules(ctx, licenseID, modules, seats); err != nil {
@@ -209,6 +250,9 @@ func (s *Service) ForceRelease(ctx context.Context, adminEmail, deviceID string)
 		return mongostore.ErrNotFound
 	}
 	if err != nil {
+		return err
+	}
+	if err := s.refuseManaged(ctx, dev.AccountID); err != nil {
 		return err
 	}
 	if dev.Status != model.DeviceActive {
@@ -264,26 +308,15 @@ func (s *Service) SignOffline(ctx context.Context, adminEmail, licenseID, machin
 	if err != nil {
 		return "", err
 	}
+	if err := s.refuseManaged(ctx, l.AccountID); err != nil {
+		return "", err
+	}
 	tok, err := s.licenses.SignOffline(machineID, l.Modules, l.Seats, l.ExpiresAt, l.ID)
 	if err != nil {
 		return "", err
 	}
 	s.audit(ctx, adminEmail, "sign_offline", licenseID, map[string]any{"machine_id": machineID})
 	return tok, nil
-}
-
-// ListAudit returns recent audit entries, newest first.
-func (s *Service) ListAudit(ctx context.Context, limit int64) ([]model.AuditLog, error) {
-	if limit <= 0 {
-		limit = 100
-	}
-	cur, err := s.store.Audit.Find(ctx, bson.D{},
-		options.Find().SetSort(bson.D{{Key: "created_at", Value: -1}}).SetLimit(limit))
-	if err != nil {
-		return nil, err
-	}
-	var out []model.AuditLog
-	return out, cur.All(ctx, &out)
 }
 
 func (s *Service) audit(ctx context.Context, actor, action, target string, meta map[string]any) {

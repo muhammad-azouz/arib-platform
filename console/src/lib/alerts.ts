@@ -50,7 +50,7 @@ export function deriveAlerts(tenantId: string, input: DeriveAlertsInput): Alert[
         input.subscription.state === 'grace'
           ? 'اشتراك المزامنة في فترة سماح — جدّد الآن لتفادي توقف المزامنة'
           : 'توقفت المزامنة — انتهى اشتراكك ولم يُجدَّد',
-      to: '/billing',
+      to: `/billing?tenant=${tenantId}`,
     })
   }
 
@@ -91,7 +91,7 @@ export function deriveAlerts(tenantId: string, input: DeriveAlertsInput): Alert[
       key: 'subscription',
       tone: 'info',
       text: `ينتهي اشتراك المزامنة خلال ${toArabicDigits(input.subscription.days_left)} يوم`,
-      to: '/billing',
+      to: `/billing?tenant=${tenantId}`,
     })
   }
 

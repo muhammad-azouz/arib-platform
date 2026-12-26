@@ -1,11 +1,12 @@
 // Package billing derives a tenant's sync-subscription state from its paid
-// bills. State is never stored — it is recomputed from Bill documents on
-// every read, so there is no background job and nothing to drift.
+// bills, or from its entitlement once it has one. State is never stored — it is
+// recomputed on every read, so there is no background job and nothing to drift.
 package billing
 
 import (
 	"time"
 
+	"github.com/aribpos/license-api/internal/entitlement"
 	"github.com/aribpos/license-api/internal/model"
 )
 
@@ -33,7 +34,7 @@ const (
 type Summary struct {
 	State      State     `json:"state"`
 	EndsAt     time.Time `json:"ends_at"`     // coverage end (max EndsAt over paid bills); zero if State == StateNone
-	GraceUntil time.Time `json:"grace_until"` // EndsAt + graceAfter; zero if State == StateNone
+	GraceUntil time.Time `json:"grace_until"` // when sync stops: EndsAt + graceAfter, or EndsAt on trial cloud; zero if State == StateNone
 	DaysLeft   int       `json:"days_left"`   // days until EndsAt, floor; negative once past EndsAt
 }
 
@@ -55,8 +56,28 @@ func Derive(bills []model.Bill, now time.Time) Summary {
 	if end.IsZero() {
 		return Summary{State: StateNone}
 	}
+	return summaryAt(end, graceAfter, now)
+}
 
-	graceUntil := end.Add(graceAfter)
+// Summarize is the subscription Summary of any tenant. A tenant with an
+// entitlement is judged by its cloud date alone; its old bills are history.
+func Summarize(t *model.Tenant, bills []model.Bill, now time.Time) Summary {
+	switch e := t.Entitlement; {
+	case e == nil:
+		return Derive(bills, now)
+	case e.Cloud == nil:
+		return Summary{State: StateNone}
+	case entitlement.OnTrialCloud(*e):
+		return summaryAt(e.Cloud.PaidUntil, 0, now) // free, so no grace week
+	default:
+		return summaryAt(e.Cloud.PaidUntil, graceAfter, now)
+	}
+}
+
+// summaryAt is the Summary of coverage that ends at end, with sync allowed for
+// grace longer.
+func summaryAt(end time.Time, grace time.Duration, now time.Time) Summary {
+	graceUntil := end.Add(grace)
 	daysLeft := int(end.Sub(now).Hours() / 24)
 
 	var state State

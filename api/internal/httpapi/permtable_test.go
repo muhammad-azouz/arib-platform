@@ -18,19 +18,24 @@ import (
 
 const tenantRoutePrefix = "/v1/tenants/{id}"
 
-// walkTenantRoutes returns every "METHOD suffix" pair chi has registered
-// under tenantRoutePrefix, sorted; suffix is the path after the prefix (""
-// for the bundle route itself, "/hq/orders" for a leaf). The SSE endpoint
+var tenantRoutePrefixes = []string{tenantRoutePrefix, "/v2/tenants/{id}"}
+
+// walkTenantRoutes returns every "METHOD path" pair chi has registered under
+// tenantRoutePrefixes, sorted (path is the prefix alone for the bundle route
+// itself). The SSE endpoint
 // (/v1/tenants/{id}/events) is deliberately excluded — see permTable's doc
 // comment for why it sits outside this table entirely.
 func walkTenantRoutes(mux chi.Router) ([]string, error) {
 	var registered []string
 	err := chi.Walk(mux, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if route == tenantRoutePrefix+"/events" || !strings.HasPrefix(route, tenantRoutePrefix) {
+		if route == tenantRoutePrefix+"/events" {
 			return nil
 		}
-		suffix := strings.TrimSuffix(strings.TrimPrefix(route, tenantRoutePrefix), "/")
-		registered = append(registered, method+" "+suffix)
+		for _, prefix := range tenantRoutePrefixes {
+			if strings.HasPrefix(route, prefix) {
+				registered = append(registered, method+" "+strings.TrimSuffix(route, "/"))
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -41,10 +46,7 @@ func walkTenantRoutes(mux chi.Router) ([]string, error) {
 }
 
 func ruleKey(r accessRule) string {
-	if len(r.segments) == 0 {
-		return r.method + " "
-	}
-	return r.method + " /" + strings.Join(r.segments, "/")
+	return r.method + " " + strings.Join(append([]string{r.version + "/tenants/{id}"}, r.segments...), "/")
 }
 
 // permTableCoverageErrors compares registered routes against permTable in
@@ -77,7 +79,7 @@ func permTableCoverageErrors(registered []string) []string {
 }
 
 // TestPermTableCoversEveryRegisteredRoute walks the real router and checks
-// every /v1/tenants/{id}/* route has exactly one permTable entry, and that
+// every /v1/tenants/{id}/* and /v2/tenants/{id}/* route has exactly one permTable entry, and that
 // permTable has no stale entries pointing at a route that no longer exists.
 // Registering a new route without a permission is a build-time-visible test
 // failure here, not just a runtime 403 in dev.
@@ -113,7 +115,7 @@ func TestPermTableCoverageCatchesUnmappedRoute(t *testing.T) {
 		t.Fatalf("walk: %v", err)
 	}
 
-	const want = `route "GET /no-such-route" is registered but has no permTable entry — it would be denied to everyone, owner included`
+	const want = `route "GET /v1/tenants/{id}/no-such-route" is registered but has no permTable entry — it would be denied to everyone, owner included`
 	var found bool
 	for _, msg := range permTableCoverageErrors(registered) {
 		if msg == want {

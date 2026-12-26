@@ -31,12 +31,17 @@ type Config struct {
 	// is always present (synthesized from SyncGatewayURL when SYNC_SHARDS unset).
 	Shards []ShardConfig
 
-	RevalidateAfter    time.Duration
-	HardExpireAfter    time.Duration
-	TrialDuration      time.Duration
+	RevalidateAfter time.Duration
+	HardExpireAfter time.Duration
+	TrialDuration   time.Duration
 	// UpdatesWindow is the update-entitlement period granted to new paid
 	// licenses (UpdatesUntil = issuance + window). Trials use TrialDuration.
 	UpdatesWindow time.Duration
+	// EntitlementsForNewTenants puts merchants who sign up from now on on the
+	// new license system (tasks/spec-license-redesign.md). Existing ones are
+	// moved by the migration, whatever this says.
+	EntitlementsForNewTenants bool
+
 	ReleaseCooldown    time.Duration
 	ReleaseMaxPerMonth int
 
@@ -73,16 +78,18 @@ type Config struct {
 // validating required values. Call godotenv/Load beforehand for local dev.
 func Load() (*Config, error) {
 	c := &Config{
-		HTTPAddr:             env("HTTP_ADDR", "127.0.0.1:8080"),
-		PublicBaseURL:        strings.TrimRight(env("PUBLIC_BASE_URL", "http://127.0.0.1:8080"), "/"),
-		MongoURI:             os.Getenv("MONGO_URI"),
-		MongoDB:              env("MONGO_DB", "arib_license"),
-		AccessTokenTTL:       dur("ACCESS_TOKEN_TTL", time.Hour),
-		RefreshTokenTTL:      dur("REFRESH_TOKEN_TTL", 720*time.Hour),
-		RevalidateAfter:      dur("REVALIDATE_AFTER", 14*24*time.Hour),
-		HardExpireAfter:      dur("HARD_EXPIRE_AFTER", 28*24*time.Hour),
-		TrialDuration:        dur("TRIAL_DURATION", 7*24*time.Hour),
-		UpdatesWindow:        dur("UPDATES_WINDOW", 150*24*time.Hour), // ≈5 months
+		HTTPAddr:        env("HTTP_ADDR", "127.0.0.1:8080"),
+		PublicBaseURL:   strings.TrimRight(env("PUBLIC_BASE_URL", "http://127.0.0.1:8080"), "/"),
+		MongoURI:        os.Getenv("MONGO_URI"),
+		MongoDB:         env("MONGO_DB", "arib_license"),
+		AccessTokenTTL:  dur("ACCESS_TOKEN_TTL", time.Hour),
+		RefreshTokenTTL: dur("REFRESH_TOKEN_TTL", 720*time.Hour),
+		RevalidateAfter: dur("REVALIDATE_AFTER", 14*24*time.Hour),
+		HardExpireAfter: dur("HARD_EXPIRE_AFTER", 28*24*time.Hour),
+		TrialDuration:   dur("TRIAL_DURATION", 7*24*time.Hour),
+		UpdatesWindow:   dur("UPDATES_WINDOW", 150*24*time.Hour), // ≈5 months
+
+		EntitlementsForNewTenants: boolean("ENTITLEMENTS_FOR_NEW_TENANTS"),
 
 		ReleaseCooldown:      dur("RELEASE_COOLDOWN", 72*time.Hour),
 		ReleaseMaxPerMonth:   integer("RELEASE_MAX_PER_MONTH", 3),
@@ -165,6 +172,13 @@ func dur(k string, def time.Duration) time.Duration {
 		}
 	}
 	return def
+}
+
+// boolean is false unless the variable is set to a true value, so a typo never
+// switches a feature on.
+func boolean(k string) bool {
+	v, err := strconv.ParseBool(os.Getenv(k))
+	return err == nil && v
 }
 
 func integer(k string, def int) int {

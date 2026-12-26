@@ -21,6 +21,7 @@ func TestAll_ExactCatalog(t *testing.T) {
 		"reports.view",
 		"conflicts.view", "conflicts.manage",
 		"company.manage",
+		"devices.activate",
 	}
 	if !reflect.DeepEqual(All, want) {
 		t.Fatalf("All = %v, want %v", All, want)

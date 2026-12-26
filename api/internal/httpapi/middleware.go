@@ -13,6 +13,7 @@ import (
 	"github.com/aribpos/license-api/internal/model"
 	"github.com/aribpos/license-api/internal/perm"
 	mongostore "github.com/aribpos/license-api/internal/store/mongo"
+	"github.com/aribpos/license-api/internal/tenant"
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/time/rate"
 )
@@ -91,23 +92,31 @@ type scopeResolver interface {
 //     may call this route (D3's "always visible" surfaces: the bundle,
 //     the member list, issuing a sync token to activate the app).
 type accessRule struct {
+	version   string // "/v1" or "/v2"
 	method    string
-	segments  []string // path segments after "/v1/tenants/{id}"; a "{...}" segment matches anything
+	segments  []string // path segments after "<version>/tenants/{id}"; a "{...}" segment matches anything
 	codes     []string
 	ownerOnly bool
 	anyMember bool
 }
 
 func rule(method, pattern string, codes ...string) accessRule {
-	return accessRule{method: method, segments: splitSegments(pattern), codes: codes}
+	return accessRule{version: "/v1", method: method, segments: splitSegments(pattern), codes: codes}
+}
+
+// v2Rule is rule for a route under /v2/tenants/{id}.
+func v2Rule(method, pattern string, codes ...string) accessRule {
+	r := rule(method, pattern, codes...)
+	r.version = "/v2"
+	return r
 }
 
 func ownerRule(method, pattern string) accessRule {
-	return accessRule{method: method, segments: splitSegments(pattern), ownerOnly: true}
+	return accessRule{version: "/v1", method: method, segments: splitSegments(pattern), ownerOnly: true}
 }
 
 func memberRule(method, pattern string) accessRule {
-	return accessRule{method: method, segments: splitSegments(pattern), anyMember: true}
+	return accessRule{version: "/v1", method: method, segments: splitSegments(pattern), anyMember: true}
 }
 
 func splitSegments(pattern string) []string {
@@ -242,15 +251,25 @@ var permTable = []accessRule{
 	// sits on the view side — unlike /hq/orders/availability, which is
 	// read-only but exists solely to serve a create form.
 	rule(http.MethodGet, "hq/promotions/{promotionId}/performance", perm.PromotionsView),
+
+	// License redesign. Everything after the first two is about the whole
+	// tenant and also needs an unscoped member (requireAllBranches).
+	v2Rule(http.MethodGet, "entitlement", perm.BranchesView),
+	v2Rule(http.MethodGet, "devices", perm.BranchesView),
+	v2Rule(http.MethodGet, "invoices", perm.BranchesView),
+	v2Rule(http.MethodGet, "catalog", perm.CompanyManage), // only the order form needs it
+	v2Rule(http.MethodPost, "orders/preview", perm.CompanyManage),
+	v2Rule(http.MethodPost, "orders", perm.CompanyManage),
+	v2Rule(http.MethodPost, "trial-cloud", perm.CompanyManage),
 }
 
-// findAccessRule returns the table entry matching method and the request
-// path's suffix after "/v1/tenants/{id}" (e.g. "/hq/orders" or "" for the
-// bundle itself), and whether one was found.
-func findAccessRule(method, suffix string) (accessRule, bool) {
+// findAccessRule returns the table entry matching method, version and the
+// request path's suffix after "<version>/tenants/{id}" (e.g. "/hq/orders" or ""
+// for the bundle itself), and whether one was found.
+func findAccessRule(method, version, suffix string) (accessRule, bool) {
 	segs := splitSegments(suffix)
 	for _, r := range permTable {
-		if r.method != method || len(r.segments) != len(segs) {
+		if r.version != version || r.method != method || len(r.segments) != len(segs) {
 			continue
 		}
 		match := true
@@ -286,8 +305,8 @@ func findAccessRule(method, suffix string) (accessRule, bool) {
 func (s *Server) requirePerm(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenantID := chi.URLParam(r, "id")
-		suffix := strings.TrimPrefix(r.URL.Path, "/v1/tenants/"+tenantID)
-		matched, ok := findAccessRule(r.Method, suffix)
+		version, suffix, _ := strings.Cut(r.URL.Path, "/tenants/"+tenantID)
+		matched, ok := findAccessRule(r.Method, version, suffix)
 		if !ok {
 			writeForbiddenPermission(w, "")
 			return
@@ -327,6 +346,18 @@ func (s *Server) requirePerm(next http.Handler) http.Handler {
 		}
 
 		next.ServeHTTP(w, r.WithContext(perm.WithScope(r.Context(), scope)))
+	})
+}
+
+// requireAllBranches refuses members limited to some branches: what the route
+// shows or changes is about the whole tenant. Must run after requirePerm.
+func (s *Server) requireAllBranches(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if scope := scopeFrom(r.Context()); scope == nil || !scope.IsUnscoped() {
+			s.writeTenantError(w, tenant.ErrForbiddenUnscoped)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

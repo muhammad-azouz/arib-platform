@@ -1,13 +1,22 @@
 import type {
   Account,
   AuditLog,
+  CatalogItem,
   ClientView,
   CreateBillResult,
+  EntitlementView,
+  Invoice,
+  InvoicePreview,
+  ItemCode,
   License,
   LicenseStatus,
   ModuleDef,
+  OrderLine,
+  Release,
   SchemaReport,
   Session,
+  SettleResult,
+  SlotKind,
   Stats,
   Tenant,
   TenantBills,
@@ -260,10 +269,119 @@ export const adminApi = {
       (r) => r.audit ?? [],
     ),
 
+  clientAudit: (accountId: string) =>
+    request<{ audit: AuditLog[] | null }>(
+      `/v1/admin/audit?account=${encodeURIComponent(accountId)}`,
+    ).then((r) => r.audit ?? []),
+
   // Fleet schema rollout (E3). schemaReport is read-only; rollout migrates
   // every sync tenant that is behind the gateway's version and can take
   // minutes on a large fleet.
   schemaReport: () => request<SchemaReport>('/v1/admin/schema-report'),
 
   rollout: () => request<SchemaReport>('/v1/admin/rollout', body({})),
+
+  // ---- Price list and invoices (license redesign) ----
+
+  catalog: () =>
+    request<{ items: CatalogItem[] }>('/v2/admin/catalog').then((r) => r.items),
+
+  setPrice: (code: ItemCode, amount: number) =>
+    request<CatalogItem>(`/v2/admin/catalog/${code}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ amount }), // minor units
+    }),
+
+  listInvoices: (tenantId: string) =>
+    request<{ invoices: Invoice[] }>(
+      `/v2/admin/tenants/${tenantId}/invoices`,
+    ).then((r) => r.invoices),
+
+  // The server prices the order; nothing is stored.
+  previewInvoice: (tenantId: string, lines: OrderLine[]) =>
+    request<InvoicePreview>(
+      `/v2/admin/tenants/${tenantId}/invoices/preview`,
+      body({ lines }),
+    ),
+
+  // Refused if the total is no longer the one that was shown.
+  issueInvoice: (
+    tenantId: string,
+    input: { lines: OrderLine[]; notes: string; expected_total: number },
+  ) =>
+    request<{ invoice: Invoice }>(
+      `/v2/admin/tenants/${tenantId}/invoices`,
+      body(input),
+    ).then((r) => r.invoice),
+
+  payInvoice: (id: string) =>
+    request<SettleResult>(`/v2/admin/invoices/${id}/pay`, body({})),
+
+  // Retries a paid invoice that did not fully take effect.
+  applyInvoice: (id: string) =>
+    request<SettleResult>(`/v2/admin/invoices/${id}/apply`, body({})),
+
+  cancelInvoice: (id: string, reason: string) =>
+    request<{ invoice: Invoice }>(
+      `/v2/admin/invoices/${id}/cancel`,
+      body({ reason }),
+    ),
+
+  // ---- Entitlement (license redesign). Every change needs a reason and
+  // answers with the entitlement as it is afterwards. ----
+
+  entitlement: (tenantId: string) =>
+    request<EntitlementView>(`/v2/admin/tenants/${tenantId}/entitlement`),
+
+  releases: () =>
+    request<{ releases: Release[] }>('/v2/admin/releases').then(
+      (r) => r.releases,
+    ),
+
+  setSlots: (
+    tenantId: string,
+    input: {
+      branch_id: string
+      kind: SlotKind
+      from: number // what the admin saw; refused if it changed since
+      to: number
+      reason: string
+    },
+  ) => changeEntitlement(tenantId, 'slots', input),
+
+  moveSlot: (
+    tenantId: string,
+    input: {
+      kind: SlotKind
+      from_branch_id: string
+      to_branch_id: string
+      from_slots: number
+      reason: string
+    },
+  ) => changeEntitlement(tenantId, 'slots/move', input),
+
+  setModules: (tenantId: string, modules: string[], reason: string) =>
+    changeEntitlement(tenantId, 'modules', { modules, reason }),
+
+  extendTrial: (tenantId: string, trialEndsAt: string, reason: string) =>
+    changeEntitlement(tenantId, 'trial/extend', {
+      trial_ends_at: trialEndsAt,
+      reason,
+    }),
+
+  resetTrial: (tenantId: string, machineId: string, reason: string) =>
+    changeEntitlement(tenantId, 'trial/reset', { machine_id: machineId, reason }),
+
+  grantVersion: (tenantId: string, version: string, reason: string) =>
+    changeEntitlement(tenantId, 'grant', { version, reason }),
+
+  releaseBranchDevice: (tenantId: string, deviceId: string, reason: string) =>
+    changeEntitlement(tenantId, `devices/${deviceId}/release`, { reason }),
+}
+
+function changeEntitlement(tenantId: string, action: string, input: object) {
+  return request<EntitlementView>(
+    `/v2/admin/tenants/${tenantId}/${action}`,
+    body(input),
+  )
 }

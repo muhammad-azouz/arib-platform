@@ -75,6 +75,7 @@ Plan: `tasks/plan.md` · Spec: `tasks/spec-console.md`
   - Dependencies: none · **Size: S**
 
 ### Checkpoint 0
+
 - [x] All three repo gates green (api `go test ./...` with Mongo, gateway `dotnet build`, console `pnpm build && pnpm lint` — 2026-07-14)
 - [x] E2E: desktop sync → SyncActivity → callback → Mongo → console shows real per-branch freshness *(human-verified with a real desktop sync round, 2026-07-14)*
 - [x] **Human review before Phase 1** *(approved 2026-07-14)*
@@ -134,6 +135,7 @@ Plan: `tasks/plan.md` · Spec: `tasks/spec-console.md`
   - Dependencies: T11, T13 · **Size: S**
 
 ### Checkpoint 1
+
 - [x] All gates green
 - [x] Manual e2e: desktop "Sync Now" → card freshness + health dot flip live, no refresh *(human-verified 2026-07-14)*
 - [x] Stale branch (>30 min) renders 🔴 with last-data timestamp *(human-verified 2026-07-14)*
@@ -179,6 +181,7 @@ No new gateway endpoint (plan outline superseded): company KPIs are summed API-s
   - Dependencies: T16 · **Size: S**
 
 ### Checkpoint 2
+
 - [x] All gates green
 - [x] Manual e2e: Overview KPI totals match the Branches cards; desktop "Sync Now" flips Overview numbers/freshness live, no refresh *(human-verified 2026-07-14, including two branches + shift mode; found/fixed sync-gateway `12bc3ae`: OpenedAt serialized without TZ suffix zeroed all totals)*
 - [x] Stale branch (>30 min) appears as an alert; its link opens the branch detail *(human-verified 2026-07-14)*
@@ -203,7 +206,7 @@ Open question 1 resolved (user, 2026-07-14): **ServerWins + ConflictLog alerts f
   - Acceptance:
     - [x] Query params passed through (search/group/page); gateway down → 503 clean; no sync subscription → existing 402-style path
     - [x] Availability rows carry branch name + health tier so the console needs no second call
-  - Verify: `make test` — table-driven beside the service *(`go build ./... && go test ./... ` clean, 2026-07-14)*
+  - Verify: `make test` — table-driven beside the service *(`go build ./... && go test ./...` clean, 2026-07-14)*
   - Files: `api/internal/hq/service.go` + `service_test.go`, `api/internal/httpapi/hq_handlers.go`, `api/internal/httpapi/server.go`
   - Dependencies: T19 (contract; may start on fakes) · **Size: S**
 
@@ -261,6 +264,7 @@ Open question 1 resolved (user, 2026-07-14): **ServerWins + ConflictLog alerts f
   - Dependencies: T22, T25 · **Size: L**
 
 ### Checkpoint 3
+
 - [x] All gates green (api `go test ./...`, gateway `dotnet build`, console `pnpm build && pnpm lint`)
 - [x] Manual e2e: catalog list/detail matches the desktop products screen for a real synced tenant *(human-verified 2026-07-15)*
 - [x] Manual e2e: HQ price change reaches the desktop on its next round; propagation chip flips «وصل» live *(human-verified 2026-07-15)*
@@ -345,6 +349,7 @@ Design notes (2026-07-15): low-stock rule mirrors `InventoryStockRule.cs` byte-f
   - Dependencies: T31 (parallel with T32/T33) · **Size: M**
 
 ### Checkpoint 4
+
 - [x] All gates green (api `go build ./... && go vet ./... && go test ./...`, gateway `dotnet build AribSyncGateway.csproj`, console `pnpm build && pnpm lint` — all clean 2026-07-15)
 - [x] Manual e2e: attention counts/rows match the desktop notification center for a real synced tenant (incl. ReOrder==0 at qty 0 → نفاد not low; qty==ReOrder boundary → low) *(human-verified 2026-07-15; surfaced and fixed two real bugs along the way — see below)*
 - [x] Manual e2e: POS sale past zero → row appears سالب in attention live via SSE, no refresh; branch adjustment clears it the same way *(human-verified 2026-07-15)*
@@ -355,6 +360,7 @@ Design notes (2026-07-15): low-stock rule mirrors `InventoryStockRule.cs` byte-f
 - [x] **Human review before Phase 5 (Notifications + Ctrl+K)** *(approved 2026-07-15)*
 
 **Bugs found and fixed during Checkpoint 4 e2e (2026-07-15):**
+
 - SSE `/v1/tenants/{id}/events` 500ed on every single connection since the feature was first added — `requestLogger`'s `statusWriter` wrapper embeds `http.ResponseWriter` (an interface), which only promotes that interface's own methods, not `Flush()`. Fixed by adding an explicit `Flush()` delegation on `statusWriter` (`api/internal/httpapi/middleware.go`).
 - `/hq/inventory/attention` 500ed specifically once a row entered the low/out/negative bucket (i.e. exactly when reorder ≥ stock) — Postgres `timestamp without time zone` columns (`WarehousesProductInventories.LastInDate/LastOutDate`) round-trip through Npgsql as zone-less `DateTime`, which .NET serializes without a `Z`/offset; Go's strict-RFC3339 `time.Time` decoder then fails to parse it. Fixed with a global UTC-forcing `DateTime` JSON converter in the gateway (`sync-gateway/Program.cs`) so every endpoint returning a raw DB timestamp round-trips correctly, not just this one field. Also added error logging to `writeHqError`'s 500 fallback (`api/internal/httpapi/hq_handlers.go`) so future unhandled errors aren't silently swallowed.
 
@@ -426,6 +432,7 @@ Design notes (2026-07-15): only ConflictLog needs new backend surface — stale/
   - Dependencies: T37 (product search hook already exists — only ordering with the shell changes) · **Size: M**
 
 ### Checkpoint 5
+
 - [x] All gates green (api `go build ./... && go vet ./... && go test ./...`, gateway `dotnet build AribSyncGateway.csproj`, console `pnpm build && pnpm lint` — all clean 2026-07-15)
 - [x] Manual e2e: forced real conflict → ServerWins at the branch; conflict appears in bell + review page live via SSE; kept/overridden orientation correct; product deep-link works; ack clears everywhere *(human-verified 2026-07-15)*
 - [x] Manual e2e: low/out/negative and stale alerts in the bell deep-link to attention view / branch detail and clear when resolved *(human-verified 2026-07-15)*
@@ -496,6 +503,7 @@ Design notes (2026-07-15): **open question 2 resolved by the plan's standing ass
   - Dependencies: T45 · **Size: M**
 
 ### Checkpoint 6
+
 - [x] All gates green (api `go build ./... && go vet ./... && go test ./...`, gateway `dotnet build AribSyncGateway.csproj`, console `pnpm build && pnpm lint` — all clean 2026-07-15)
 - [x] **Found during checkpoint testing:** the freshness pill read «تمت المزامنة منذ ٠ ثواني» forever — every catalog/inventory/conflicts/movements/reports envelope stamped `as_of` with API request time instead of sync time. Fixed 2026-07-15: `as_of` = newest branch `last_sync_at` from the registry (`syncFreshness`/`tenantFreshness` in `api/internal/hq/service.go`), `source` degrades to `offline` past 30 min, omitted entirely for a never-synced tenant; console `CatalogEnvelope.as_of` now optional. Covered by `TestSyncFreshness` + updated envelope assertions. **Re-verify on the live tenant: pill should show the real last-sync age and advance after a sync.**
 - [x] Manual e2e: sales report totals + tender split match the desktop's own numbers for a real synced tenant and period (incl. a deleted bill staying excluded and a multi-branch day) — confirmed 2026-07-15
@@ -678,6 +686,7 @@ Design notes (2026-07-16): scope decisions carried from the spec — branch-spec
   - Dependencies: T62 · **Size: M**
 
 ### Checkpoint 7
+
 - [x] All gates green (api `go build ./... && go vet ./... && go test ./...`, gateway `dotnet build AribSyncGateway.csproj`, console `pnpm build && pnpm lint`) *(2026-07-16 — machine-verified end-to-end; every manual/e2e item below has since been human-verified against a real synced tenant, including the `FromId`/"الحساب المكمل" (T55) and CSV-import (T59/T65) bugs found and fixed during that pass.)*
 - [x] Manual e2e: list/profile numbers (balance, stats, purchase history, ledger) match the desktop's own `CustomerView`/`CustomerStatementView` for a real synced tenant
 - [x] Manual e2e: HQ create/edit reaches the desktop on its next sync round — this is **HQ's first write into a Tier-B table**; verify the `BranchId` filter routes the row to only the target branch, not every branch (unlike the Tier-A catalog writes from Phase 3)
@@ -742,7 +751,7 @@ Design notes (2026-07-16): ad hoc addition, not in the original spec note — re
   - Dependencies: T69 · **Size: L**
 
 - [x] **T71: Console — Create/Edit/Import dialogs + bulk UI + nav wiring**
-  - **Description:** Mirror T65 (including the CSV-import branch-`<select>` UX from the Phase 7 bugfix, not the older CSV-`branch_id`-column shape): new `CreateSupplierDialog.tsx`, `EditSupplierDialog.tsx`, `ImportSuppliersDialog.tsx`, `SupplierBulkActionsBar.tsx` (duplicated from `BulkActionsBar.tsx` rather than genericized — it's tightly coupled to `useBulkUpdateCustomers` + "عميل" strings, not worth destabilizing a working component for). Route wiring in `App.tsx` (`suppliers`, `suppliers/:supplierId`, right after the customer routes) and a nav entry in `AppShell.tsx` right after "العملاء" (`{ to: `${base}/suppliers`, label: 'الموردون', icon: SupplierIcon }`), with a new `SupplierIcon` (Solar's `Delivery` glyph) added to `icon.tsx` rather than reusing `UsersIcon` a second time.
+  - **Description:** Mirror T65 (including the CSV-import branch-`<select>` UX from the Phase 7 bugfix, not the older CSV-`branch_id`-column shape): new `CreateSupplierDialog.tsx`, `EditSupplierDialog.tsx`, `ImportSuppliersDialog.tsx`, `SupplierBulkActionsBar.tsx` (duplicated from `BulkActionsBar.tsx` rather than genericized — it's tightly coupled to `useBulkUpdateCustomers` + "عميل" strings, not worth destabilizing a working component for). Route wiring in `App.tsx` (`suppliers`, `suppliers/:supplierId`, right after the customer routes) and a nav entry in `AppShell.tsx` right after "العملاء" (`{ to:`${base}/suppliers`, label: 'الموردون', icon: SupplierIcon }`), with a new `SupplierIcon` (Solar's `Delivery` glyph) added to `icon.tsx` rather than reusing `UsersIcon` a second time.
   - Acceptance:
     - [x] Import is disabled until both a file and a branch are selected; per-row Arabic error table on partial failure (missing field, type mismatch) — same UX as Customers' fixed bug — *(2026-07-16, human-verified)*
     - [x] Bulk group/price-tier mutation reflects immediately in the list; export honors active filters — *(2026-07-16, human-verified)*
@@ -752,6 +761,7 @@ Design notes (2026-07-16): ad hoc addition, not in the original spec note — re
   - Dependencies: T70 · **Size: M**
 
 ### Checkpoint 8
+
 - [x] All gates green (api `go build ./... && go vet ./... && go test ./...`, gateway `dotnet build AribSyncGateway.csproj`, console `pnpm build && pnpm lint`) *(2026-07-16, machine-verified end-to-end; gateway and API dev processes both restarted onto the new binaries and route-table-smoke-tested — see T67.)*
 - [x] Manual regression: Customers list/profile/create/edit/bulk/import/export/insights all unchanged after the T66 parameterization *(2026-07-16, human-verified)*
 - [x] Manual e2e: Suppliers list/profile/create/edit/bulk/import/export/insights match the Customers UX exactly, verified against a real synced tenant *(2026-07-16, human-verified; found and fixed a ledger transaction-type label bug — "نوع 200" — commit 49db2aa)*
@@ -767,6 +777,7 @@ Plan: `tasks/plan.md` §Phase 9 · Spec: `tasks/spec-console.md` §Realtime chai
 Scope (user decision 2026-07-16): **presence + sync-now nudge + manual per-branch nudge button; live queries deferred to Phase 9b.** Envelopes stay `synced`/`offline`; `source:"live"` stays reserved. First phase to touch the `desktop` repo.
 
 **Contracts every task codes against:**
+
 - Hub at `{gateway_url}/hub`; auth = **sync token** (richest claims: tenant_id/branch_id/db_name/device_id), read from `Authorization: Bearer` else `access_token` query string, validated manually in `OnConnectedAsync` (gateway has no auth middleware); same shard-mismatch rejection as `/sync`. Groups: `t:{db_name}`, `b:{db_name}:{branch_id}` (branch id lowercase `"D"` format; db_name is fleet-unique so groups can't collide).
 - Server→client message `"sync-now"` with one string arg `reason` ∈ {`"write"`, `"manual"`}. Desktop stagger: `write` → random 0–15 s, `manual` → random 0–3 s.
 - Timings: SignalR defaults (15 s keepalive / 30 s client timeout) + **45 s** offline grace (env `PRESENCE_GRACE_SECONDS`) → worst-case dead-connection→offline ≈ 75 s. After-write nudge coalesce **2.5 s** per db_name; manual nudges immediate.
@@ -877,7 +888,9 @@ Scope (user decision 2026-07-16): **presence + sync-now nudge + manual per-branc
   - Dependencies: T72–T74 (a live gateway to test against; buildable on contract alone) · **Size: M**
 
 ### Checkpoint 9
+
 Deploy order first: **gateway → API → console** with zero upgraded desktops (must render exactly as Phase 8 — no `online` key anywhere), desktop last.
+
 - [ ] All gates green (api `go build ./... && go vet ./... && go test ./...`, gateway `dotnet build AribSyncGateway.csproj`, console `pnpm build && pnpm lint`, desktop `dotnet build AribONE.csproj`)
 - [ ] Old-version invariant: a branch on the pre-Phase-9 desktop shows normal health tiers, no «متصل» badge, never "offline", nudge button disabled with tooltip; `/admin/presence` never lists it
 - [ ] Basic presence: upgraded desktop start → badge within ~2 s (SSE); `/admin/presence` lists device_count 1
@@ -2136,3 +2149,342 @@ Plan: `tasks/plan-mobile-nav.md`
   - [x] All three gates green; no `package.json` diff — verified 2026-12-18
   - [ ] Manual pass in a browser at 320/390/768px (drawer open/close paths, resize-while-open, reduced-motion emulation, desktop sidebar unchanged) — needs a running backend
   - [ ] **Human review — Phase 15 complete**
+
+## Phase 16 — License redesign (one entitlement per tenant)
+
+Spec: `tasks/spec-license-redesign.md` · Plan: `tasks/plan-license-redesign.md`
+
+Seven groups: **A (T157–T159)** foundations, no behaviour; **B (T160–T163)** invoices;
+**C (T164–T168)** devices and leases; **D (T169–T172)** admin; **E (T173–T175)** console;
+**F (T176–T183)** desktop; **G (T184–T187)** migration and rollout.
+
+Nothing changes for a tenant until `Tenant.Entitlement` is set. D, E and F can run in
+parallel after checkpoint 16C.
+
+Gates — api: `go vet ./... && TEST_MONGO_URI=… go test ./...` (without the variable the
+Mongo tests are **skipped**, which does not count as passing). admin/console: `pnpm lint &&
+pnpm build`. desktop: `dotnet build AribONE.csproj && dotnet test AribONE.Tests/AribONE.Tests.csproj`.
+
+### Group A — foundations (`platform/api`, zero behaviour)
+
+- [x] **T157: entitlement model and pure rules**
+  - **Description:** `model.Entitlement` on `Tenant` (modules, updates-until, trial end, granted version, cloud, pending branch), `Branch.AribLinkSlots`, `BranchDevice.ReleasedBy`. New package `internal/entitlement` with pure functions: trial state, the four update-gate rules, slot checks, 3-per-30-days release limit.
+  - Acceptance:
+    - [x] A tenant without an entitlement round-trips through Mongo unchanged
+    - [x] Each gate rule is tested alone and on its boundary date; `2.10.0` compares newer than `2.9.0`
+    - [x] Active-device unique index becomes `(tenant_id, branch_id, machine_id)` so unplaced bindings of two tenants cannot collide
+  - Files: `internal/model/model.go`, `internal/entitlement/rules.go` + test, `internal/store/mongo/store.go`, `tenants.go`
+  - Dependencies: none · **Size: M**
+  - Verify: 2026-12-22 — against a disposable Mongo 7.0: old documents re-save field-for-field equal and their JSON gains no key; the 18 gate cases are in `internal/entitlement/testdata/update_gate.json` for T177 to reuse; the three index tests fail on the old `store.go` and pass now. `main`'s API → new → new → `main` → new on one database: the index is swapped each time, both seats kept.
+
+- [x] **T158: lease v2 format**
+  - **Description:** JSON payload with `v: 2` in the existing RSA envelope, beside the pipe format in `pkg/licensetoken`. Commit one fixed sample signed with a test key for the desktop to test against.
+  - Acceptance:
+    - [x] Sign → verify round-trips every field; a changed payload is rejected; unknown fields are ignored
+    - [x] Existing legacy token tests pass unmodified
+  - Files: `pkg/licensetoken/lease.go` + test
+  - Dependencies: none · **Size: S**
+  - Verify: 2026-12-22 — `go test ./pkg/licensetoken` passes, legacy tests unmodified. Sample for T176: `pkg/licensetoken/testdata/lease_v2.token`, test key beside it.
+
+- [x] **T159: price catalogue**
+  - **Description:** `CatalogItem` collection, seeded with base 4000, branch 2000, PC 2000, updates 1000; AribLink and cloud seeded without a price. Admin list and edit endpoints.
+  - Acceptance:
+    - [x] Seeding never overwrites an edited price
+    - [x] A price change is audit-logged with old and new values
+  - Files: `internal/catalog/service.go` + test, `internal/store/mongo/catalog.go`, `internal/httpapi/admin_handlers.go`, `server.go`
+  - Dependencies: none · **Size: M**
+  - Verify: 2026-12-22 — `internal/catalog` and handler tests pass on Mongo; on a running API, `PATCH /v2/admin/catalog/base_package` survived two later restarts. **Before T170:** `admin/nginx.conf` and `vite.config.ts` proxy only `/v1/`, so `/v2/` needs adding there.
+
+- [x] **Checkpoint 16A** — api gates green; no existing test changed
+  - Verify: 2026-12-22 — `go vet` clean, 543 pass, 0 fail against a disposable Mongo 7.0. The one red test (`TestCreate_AutoProvisionsUnprovisionedTenant`, red on `main` too) had a hard-coded bill ending 2027-01-01, now inside the 30-day warning window; its dates are now relative to today, assertions unchanged. `TestE3FleetRollout` is skipped (needs a live gateway). gofmt is clean on every file touched; 4 untouched files are unformatted on `main`.
+
+### Group B — invoices (`platform/api`)
+
+- [x] **T160: invoice model and pricing**
+  - **Description:** `Invoice` with copied prices, running number from an atomic counter, and a pure `BuildInvoice(request, catalogue, tenant)` including the remaining-days cloud charge for a branch added mid-period.
+  - Acceptance:
+    - [x] Two invoices created at once get different numbers
+    - [x] Changing a price leaves existing invoices unchanged; an item without a price is refused
+    - [x] Remaining-days charge tested on first day, last day and with no active cloud
+  - Files: `internal/billing/invoice.go` + test, `internal/model/model.go`, `internal/store/mongo/invoices.go`
+  - Dependencies: T157, T159 · **Size: M**
+  - Verify: 2026-12-22 — 40 invoices inserted at once get numbers 1–40; a price edit leaves an issued invoice unchanged; 17 remaining-days cases. Formula: price × whole periods left + price × days left over / 30 (or 365), nearest piaster, half up (`remainingDaysCharge`).
+
+- [x] **T161: `ApplyInvoice`** *(highest risk in the phase)*
+  - **Description:** Applies each line to the entitlement without transactions, as described in the plan. `UpdatesUntil` and `Cloud.PaidUntil` never move backwards.
+  - Acceptance:
+    - [x] One test per item code
+    - [x] Applying twice, twice at once, and re-running after a stop at every step all give the same result
+    - [x] Paying a base package ends the trial and keeps the branch and PCs already in use
+  - Files: `internal/entitlement/apply.go` + test, `internal/store/mongo/tenants.go`, `branches.go`
+  - Dependencies: T160 · **Size: M**
+  - Verify: 2026-12-22 — on Mongo 7.0: every item code; a stop after each of the 9 writes then a re-run; 4 applies at once × 15; 12 different invoices at once. Removing the marker, writing `AppliedAt` first or counting dates from now each makes these tests fail. Rename and contact edits are now field updates; the race test lost 5 of 40 paid slots before that. **For T164:** `AddBranch` with an existing branch id still replaces the whole document (slots and markers).
+
+- [x] **T162: admin invoice endpoints**
+  - **Description:** Issue, list, mark paid, cancel. Paying a cloud line on a tenant without a central DB calls `ProvisionSync`; a failure is reported and does not undo the payment, as `billing.Create` does today.
+  - Acceptance:
+    - [x] A paid invoice cannot be cancelled; a cancelled one cannot be paid
+    - [x] A paid invoice whose apply step failed is visible and can be retried
+  - Files: `internal/billing/service.go` + test, `internal/httpapi/billing_handlers.go`, `server.go`
+  - Dependencies: T161 · **Size: M**
+  - Verify: 2026-12-22 — service, race and handler tests pass. Routes: `POST|GET /v2/admin/tenants/{id}/invoices`, `POST /v2/admin/invoices/{id}/pay|apply|cancel`; `apply` is the retry. A tenant without an entitlement gets 409 `not_migrated` and its invoice stays pending.
+
+- [x] **T163: cloud gate reads the entitlement**
+  - **Description:** `IssueSyncToken` and `Subscription` derive the summary from `Cloud.PaidUntil` when the tenant has an entitlement, otherwise from bills. Same response shape. Trial cloud stops when the trial ends, without a grace week.
+  - Acceptance:
+    - [x] Both sources give the same state on every boundary in `billing_test.go`
+    - [x] A tenant without an entitlement behaves exactly as before
+  - Files: `internal/billing/billing.go` + test, `internal/tenant/service.go` + test
+  - Dependencies: T157 · **Size: S**
+  - Verify: 2026-12-22 — cloud and bills give equal summaries on all 8 boundary dates; `billing_test.go` and `tenant/service_test.go` pass unmodified.
+  - Follow-up: 2026-12-22 — free cloud is now marked `Interval: trial` instead of being guessed from the trial date, so it stays free (no grace week, no remaining-days charge) after the base package is paid. The new cases fail on the old rule. 656 pass, 0 fail.
+
+- [x] **Checkpoint 16B** — by API only: issue an invoice, pay it, and see branch, slots and dates change
+  - Verify: 2026-12-22 — on a running API and disposable Mongo, entitlement set by hand: invoice #1 (base, new branch, 2 PCs, 2 cloud months, 11,200 EGP) changed nothing until paid, then main branch 1 → 3 PCs, new branch with 1 PC, trial ended, updates +12 months, cloud +2 months, sync `none` → `active`. Gates: vet clean, 655 pass, 0 fail, `TestE3FleetRollout` skipped as before; only step 0's test was edited.
+
+### Group C — devices and leases (`platform/api`)
+
+- [x] **T164: trial start and branch limits**
+  - **Description:** With `ENTITLEMENTS_FOR_NEW_TENANTS` on, `Register` starts a 7-day trial with all modules and `PendingBranch{1 PC, 1 AribLink}`, and signup stops creating a trial `License`. For entitlement tenants, `AddBranch` only claims the pending branch. One owned tenant per account.
+  - Acceptance:
+    - [x] Console setup of a new merchant creates company and first branch; a second branch is refused with `branch_limit`
+    - [x] A new trial has no cloud and no central DB (`Cloud` nil, `DBName` empty)
+    - [x] Flag off: signup and `AddBranch` behave as today
+    - [x] A caller cannot set `Seats` through `AddBranch` on an entitlement tenant
+  - Files: `internal/tenant/service.go` + test, `internal/auth/service.go`, `internal/config/config.go`, `cmd/api/main.go`
+  - Dependencies: T157 · **Size: M**
+  - Verify: 2026-12-22 — on Mongo 7.0: 12 registrations at once leave one tenant, 10 branch claims at once leave one branch, and a claim stopped after each of its 5 writes is finished by the next call. Sending an existing branch id now edits its name and contacts only; slots, markers and status stay. Accounts that own several tenants keep them. An account with an old license that registers in the console stays on the old system until migration.
+
+- [x] **T165: activate, refresh, release (`/v2`)**
+  - **Description:** `POST /v2/activate` (user session; owner or new permission `devices.activate`), `/v2/lease` and `/v2/release` (authenticated by the lease itself). Creates a tenant and trial when the account has none. `TrialLedger` blocks repeat trials. Un-migrated tenants get `not_migrated`.
+  - Acceptance:
+    - [x] Same machine takes its slot back; a full branch gets `slot_limit`; two PCs racing for the last slot give one winner
+    - [x] A 4th release of a slot in 30 days is refused; admin release is not
+    - [x] A released PC's next refresh answers `released`; a lease from another machine is refused
+    - [x] A paid invoice, grant or admin change appears in the next refresh
+  - Files: `internal/entitlement/devices.go` + test, `internal/httpapi/v2_handlers.go` + test, `server.go`, `internal/perm/perm.go`, `internal/store/mongo/branch_devices.go`
+  - Dependencies: T158, T164 · **Size: L — build as two commits (activate; then refresh and release)**
+  - Verify: 2026-12-22 — slots are numbered under a unique index, so of two PCs racing for the last one exactly one wins, also while waiting for the pending branch; without the index 7 of these tests fail. No rollback. Refusals `released`, `suspended`, `unknown_binding` have their own codes; a database that is down answers 500 without a code. `perm_test.go` gained the new code `devices.activate`, the only existing test edited. The release history is the released bindings themselves, no extra collection.
+
+- [x] **T166: claim the pending branch**
+  - **Description:** `/v2/lease` accepts the PC's local company and branch. If the tenant has a pending branch, they are stored under their own GUIDs, the slots move onto the branch, and unplaced PCs of that tenant are placed.
+  - Acceptance:
+    - [x] GUIDs are unchanged; repeating the call changes nothing
+    - [x] A different company GUID than the registered one is refused with `company_conflict`, and the PC keeps working
+  - Files: `internal/entitlement/claim.go` + test, `internal/httpapi/v2_handlers.go`, `internal/store/mongo/branches.go`
+  - Dependencies: T165 · **Size: M**
+  - Verify: 2026-12-22 — ids unchanged, a repeat leaves company, branch and tenant byte for byte equal, two PCs with different local companies registering at once × 8 leave one of each. `company_conflict` carries a fresh lease.
+
+- [x] **T167: v1 facade for old desktops**
+  - **Description:** `/v1/devices/bind|validate|release` and `/v1/me` serve entitlement tenants from the entitlement, minting the legacy token (5 or 6 fields, by `app_version`, as today).
+  - Acceptance:
+    - [x] Responses for an entitlement tenant match the v1 JSON shape field by field, including `ariblink=N` and the legacy `sales`/`purchase` codes
+    - [x] No `app_version` → 5 fields
+    - [x] Tenants without an entitlement: `device/service_test.go` passes unmodified
+  - Files: `internal/device/facade.go` + test, `internal/httpapi/device_handlers.go`, `internal/license/service.go`
+  - Dependencies: T165 · **Size: M**
+  - Verify: 2026-12-22 — every v1 call compared with the old system by JSON shape, with and without `app_version`; `device/service_test.go` unmodified. Old desktops get grants and paid cloud as a later `updatesUntil`. After migration the old license rows cannot keep a released PC running.
+
+- [x] **T168: update feed uses the gate rules**
+  - **Description:** The feed accepts v2 leases, the changelog carries `critical`, and manifest filtering, package download and `version_not_entitled` share one rule function.
+  - Acceptance:
+    - [x] Lapsed tenant: sees a `critical` release, not the ordinary one after it
+    - [x] Granted tenant: sees versions up to the grant only; paid-cloud tenant: sees everything
+    - [x] A changelog without the new field works as today
+  - Files: `internal/httpapi/updates_handlers.go` + test, `internal/updates/updates.go` + test, `internal/device/service.go`
+  - Dependencies: T157, T158, T167 · **Size: M**
+  - Verify: 2026-12-22 — `updates.Release.CoveredBy` decides for the manifest, the download and `version_not_entitled`, for leases and old tokens; existing feed and resolver tests unmodified. Critical releases are free for old licenses too.
+
+- [ ] **Checkpoint 16C** — on the local stack, with the flag on: a **current** desktop build signs up, activates, revalidates and releases through the facade. **Human review before D, E and F**
+  - Replay done, review open: 2026-12-22 — the desktop was not launched. The real `LicenseApiClient.cs` and `LicenseValidator.cs` were run against a disposable Mongo in the desktop's order: sign in, bind, validate, register company and branch, branch bind, release, bind again; then `/v2`. All checks pass and the PC uses one slot. It found one bug, now fixed: `Branches: null` for a tenant without branches made the desktop fail. Flag off gives the same traffic as `main`, except that the owner's permission list now has `devices.activate`. Gates: vet clean, 746 pass, 0 fail, `TestE3FleetRollout` skipped as before.
+  - Fixed after the replay: 2026-12-22 — the desktop's Deactivate button found nothing in `/v1/me` (it looks for `_id` and `machine_id`, the API sends `ID` and `MachineID`), so it never released. Entitlement tenants now get both spellings; the old system's answer is unchanged, so the button still does nothing there. Replayed with the real client: Deactivate frees the slot and a second PC takes it; also end of trial, used-trial PC, and the update feed.
+  - Windows run by hand: 2026-12-22 — a 2.19.90 test build of the current desktop in a Windows VM, email login: sign-up, company and branch, restart offline and online, Deactivate and sign in again, end of trial, used-trial PC. All as expected (Quiet note `AribONE/runbook - test the new license system on Windows`). Its one remark is fixed on the server: a wrong email code was shown as an expired license, and an ended trial as "no license"; each now has its own Arabic message (`TestDesktopMessages_SayWhatHappened`). The email-code message changes for everyone, flag on or off. 747 pass, 0 fail.
+  - **Open:** in the note, updating the app (step 6) and a second PC (step 7) are not ticked.
+
+### Group D — admin panel (`platform/admin`)
+
+- [x] **T169: admin entitlement endpoints**
+  - **Description:** Read a tenant's entitlement, slots and devices; adjust slots and modules; move a slot; extend or reset the trial; grant a version; release a device.
+  - Acceptance:
+    - [x] Every action needs a reason and writes an audit record
+    - [x] Slots cannot be set below the PCs in use; a grant must name a version in the changelog
+    - [x] Extending or resetting a trial moves free cloud (`Interval: trial`) to the new end date in the same update
+  - Files: `api/internal/entitlement/admin.go` + test, `api/internal/httpapi/admin_handlers.go`, `server.go`
+  - Dependencies: T165 · **Size: M**
+  - Verify: 2026-12-22 — store and handler tests on Mongo, including slots lowered while PCs activate or claim the branch, and a move stopped at each write. Removing any of the five safeguards makes a test fail. The old `/v1` license, device, bill and seat actions now answer 409 `entitlement_tenant` for these clients.
+
+- [x] **T170: prices page**
+  - Acceptance: [x] edit a price in EGP and see it after reload · [x] an item without a price is clearly marked
+  - Files: `admin/src/pages/Prices.tsx`, `lib/api.ts`, `lib/types.ts`, `App.tsx`, `components/AppShell.tsx`
+  - Dependencies: T159 · **Size: S**
+  - Verify: 2026-12-22 — in a browser: Extra PC set to EGP 1,234.56, same after reload, stored as 123456. `/v2/` added to `admin/nginx.conf` (checked with `nginx -t` only) and `vite.config.ts`.
+
+- [x] **T171: invoices on the client page**
+  - **Description:** Replaces `TenantBillingCard` for entitlement tenants: new invoice with live total, mark paid with a confirmation listing what will change, cancel, retry apply.
+  - Acceptance:
+    - [x] Total shown equals the total stored by the server
+    - [x] Tenants without an entitlement still see the current card
+  - Files: `admin/src/components/InvoicesCard.tsx`, `components/dialogs/NewInvoiceDialog.tsx`, `pages/ClientDetail.tsx`, `lib/api.ts`, `lib/types.ts`
+  - Dependencies: T162 · **Size: M**
+  - Verify: 2026-12-22 — in a browser: totals from `invoices/preview` equal the stored ones, also with the remaining-days cloud charge; pay, retry and cancel checked in the database. The page of a tenant without an entitlement has the same HTML as before the change.
+
+- [x] **T172: entitlement and devices card**
+  - Acceptance: [x] every T169 action is available · [x] shows trial, updates-until, grant and cloud state at a glance · [x] old license actions are hidden for entitlement tenants
+  - Files: `admin/src/components/EntitlementCard.tsx`, `components/dialogs/GrantVersionDialog.tsx`, `pages/ClientDetail.tsx`, `lib/api.ts`, `lib/types.ts`
+  - Dependencies: T169 · **Size: M**
+  - Verify: 2026-12-22 — in a browser: every action done once, with the result and audit record read from the database. Gates: vet clean, 789 pass, 0 fail, `TestE3FleetRollout` skipped as before; admin lint and build clean.
+  - Added after review: 2026-12-22 — the audit log shows reason, old and new values and the client's name, and the client page has a History card (`GET /v1/admin/audit?account=`). It is only on entitlement clients, so other pages stay as they were. 790 pass, 0 fail.
+
+### Group E — console (`platform/console`)
+
+- [x] **T173: merchant endpoints and permission rules**
+  - **Description:** `GET` entitlement, devices, invoices, catalogue; `POST` order → pending invoice; `POST` enable trial cloud (`Interval: trial`, `PaidUntil` = trial end, then `ProvisionSync`). Reading needs `branches.view`, ordering and enabling cloud `company.manage`. The console's device release route is refused for entitlement tenants.
+  - Acceptance:
+    - [x] `permtable_test.go` covers each new route; a branch-limited member sees only their branches' devices
+    - [x] An order changes nothing in the entitlement until it is paid
+    - [x] `POST` start trial cloud: during the trial only, free, sets cloud to `Interval: trial` until the trial ends and provisions sync; repeating it changes nothing
+    - [x] Trial cloud can be enabled only while the trial runs; repeating it changes nothing, retries a failed provisioning, and never replaces paid cloud
+  - Files: `api/internal/httpapi/v2_handlers.go`, `middleware.go`, `permtable_test.go`, `api/internal/billing/service.go`
+  - Dependencies: T162, T165 · **Size: M**
+  - Verify: 2026-12-22 — handler tests on Mongo (`v2_console_test.go`): order twice, trial cloud against a base-package payment and a trial change, a limited member on every route. Removing any of four safeguards makes a test fail. Release is refused only for active PCs: a test shows that a branch move already frees the old slot, and that releasing it again still answers 200. Routes are `/v2/tenants/{id}/…`; see `api/README.md`.
+
+- [x] **T174: license page (الترخيص)**
+  - Acceptance: [x] shows branches with used/allowed PCs, devices with last seen, updates-until, trial days left, cloud state · [x] a "try sync free" button, only during a trial without cloud · [x] no release button · [x] works at 320px
+  - Files: `console/src/pages/console/License.tsx`, `lib/api.ts`, `lib/types.ts`, `lib/hooks.ts`, `App.tsx`
+  - Dependencies: T173 · **Size: M**
+  - Verify: 2026-12-22 — in a browser at 1280px and 320px, as owner and as a limited member: trial, ended trial, paid cloud, free cloud, and a failed provisioning finished with the button (fake gateway). A long PC name made the page too wide at 320px; fixed.
+
+- [x] **T175: orders and invoices**
+  - **Description:** Order dialog for branch, PC, AribLink, update year and cloud; invoice list on the billing page. "Add branch" becomes an order for entitlement tenants. `devices.activate` appears in the role editor.
+  - Acceptance:
+    - [x] An order appears as pending with its number and how to pay
+    - [x] Update year is not offered while cloud is active; unpriced items are not offered
+    - [x] First-time setup still creates the first branch
+    - [x] A merchant in trial can turn on free cloud from the billing page
+  - Files: `console/src/components/OrderDialog.tsx`, `pages/Billing.tsx`, `pages/console/Branches.tsx`, `lib/perm.ts`, `lib/api.ts`
+  - Dependencies: T174 · **Size: M**
+  - Verify: 2026-12-22 — in a browser: sign-up, setup with the first branch, orders for a PC and a branch, the same order again (leads to the open invoice), free cloud from the billing page. A double click showed "already ordered"; fixed. Nine screens of a tenant without an entitlement have the same HTML as the console at `e72b5c7`, except `?tenant=` in billing links; the new-role dialog differs only by the hidden raw `devices.activate` row.
+
+- [x] **Checkpoint 16DE** — in a browser: merchant orders a PC → admin marks it paid → the console shows the new slot
+  - Verify: 2026-12-22 — ordered 2 PCs in the console (1 of 1, unchanged while unpaid), marked invoice #4 paid in the admin panel, and the open console page showed 1 of 3 without a reload. Gates: vet clean, 804 pass, 0 fail, `TestE3FleetRollout` skipped as before; console lint 0 errors, build clean. Payment details in `PaymentHelp.tsx` are still to be given. **Human review open.**
+
+### Group F — desktop (`desktop`)
+
+- [x] **T176: read lease v2**
+  - **Description:** `LicenseValidator` accepts both formats and maps them to one evaluation (modules, AribLink slots, updates, trial, cloud, grant, branch). A paid lease is always runnable.
+  - Acceptance:
+    - [x] Verifies T158's sample; existing 3-, 5- and 6-field tokens evaluate as before
+    - [x] A paid lease issued years ago can run; an ended trial is read-only, not blocked
+    - [x] Setting the clock back does not extend a trial
+  - Files: `Services/LicenseValidator.cs`, `Services/LeaseV2.cs`, `Services/LicenseModules.cs`, `Gateway/Seats/AribLinkSeats.cs`, `AribONE.Tests/LeaseV2Tests.cs`
+  - Dependencies: T158 · **Size: M**
+  - Verify: 2026-12-22 — `LeaseV2Tests` reads the server's own sample file (linked, not copied); legacy 3-, 5- and 6-field tokens give the same record as before; a 9-year-old paid lease runs. A trial also saves the highest clock seen every 10 minutes while the app is open, so a PC that is never closed cannot be set back to its last start (`TrialClockTests`). The test key can only be injected through an internal constructor that is not visible outside a debug build. AribLink: slots from the lease, legacy stays 2.
+
+- [x] **T177: gate rules and release metadata**
+  - **Description:** Pure `BuildEntitlementPolicy`, the same rules as T157. `ops/release.sh` takes the release time once, before publishing, stamps it and `--critical` into the assembly, and writes the same values to the changelog.
+  - Acceptance:
+    - [x] The same case table passes in Go and C#
+    - [x] A release packed with `--out` has identical date and flag in the binary and the changelog
+    - [x] A build with no date is allowed
+  - Files: `Services/Updates/BuildEntitlementPolicy.cs` + test, `AribONE.csproj`, `ops/release.sh`
+  - Dependencies: T157 · **Size: M**
+  - Verify: 2026-12-22 — both sides read the same `update_gate.json`; it caught .NET comparing a `+02:00` time as local. Versions are compared by a small copy of Go's semver rules (Velopack's differ on letter case and `2.10`), checked against `golang.org/x/mod/semver` with the same ordered list. `release.sh --out` run twice (critical canary, plain lts): date and flag in the packed `AribONE.dll` equal the changelog; without `--critical` the entry has the same three fields as today. Added `--released-at`, only with `--out`, to build test installers.
+
+- [x] **T178: gate at startup**
+  - **Description:** Runs before `MigrateAsync` on every startup path, v2 leases only. Refusal screen: check again, how to renew, newest allowed version, download link. Also covers `CreateDatabaseViewModel` and the outdated-database self-update.
+  - Acceptance:
+    - [x] A refused build leaves `__EFMigrationsHistory` unchanged and the previous build opens the database
+    - [x] After a grant, *Check again* continues startup without a restart
+    - [x] A legacy token is never gated
+  - Files: `App.axaml.cs`, `ViewModels/VersionNotEntitledViewModel.cs`, `Views/VersionNotEntitledView.axaml(.cs)`, `Assets/Locales/*`
+  - Dependencies: T176, T177 · **Size: M**
+  - Verify: 2026-12-22 — `Services/UpdateGate.cs` runs first in `RunMainFlow` (start, Retry, after activation) and in `CreateDatabaseViewModel`; `DatabaseMigration.RunAsync` checks again right before migrating. On a disposable SQL Server: a refused build left all 53 history rows as they were and the previous schema still opened; after a grant it migrated. The self-update for an outdated database skips a version the lease does not include, or one it cannot check. Legacy tokens pass without a check. Screens rendered headless in both languages.
+
+- [x] **T179: activate and refresh over v2**
+  - **Description:** Sign in → pick branch when there is more than one → lease. Refresh at startup and every 24 hours. A PC on a legacy token swaps it silently; `not_migrated` uses v1. The manual key entry is removed; keys already stored keep working.
+  - Acceptance:
+    - [x] An upgraded PC of a migrated tenant gets a lease with no user action
+    - [x] With an expired session, the legacy token keeps running and a banner asks for sign-in
+    - [x] `released` and a suspended tenant open the activation screen; any network failure does not
+  - Files: `Services/LicenseApiClient.cs`, `Services/LicenseService.cs`, `ViewModels/ValidateLicenseViewModel.cs`, `ViewModels/SelectBranchViewModel.cs`
+  - Dependencies: T165, T176 · **Size: M**
+  - Verify: 2026-12-22 — `LicenseRefreshTests` against a fake server, and the real client classes against the real API: activate, refresh, swap of a legacy token into the same branch, `not_migrated` → v1, expired session, no server. The new lease is written, read back and verified before it replaces the token. Decisions use the code only. Manual key entry removed; stored keys still work. A PC released on the server does not take a slot again by itself.
+
+- [x] **T180: register the local company and branch**
+  - **Description:** Sends local company and branch with the refresh when the lease has no branch, and stores the binding. Replaces `EnsureRegisteredAsync` for entitlement tenants.
+  - Acceptance:
+    - [x] Fresh install: activate → create the database → the PC waits on the branch screen until the console setup creates the company and first branch, then joins it (decided 2026-12-22: creation stays in the console, see desktop `tasks/spec-console-gated-onboarding.md`)
+    - [x] A PC that already has a local company (standalone or migrated): activate → the branch appears in the console with the local GUID
+    - [x] On `company_conflict` the app keeps running and shows a support message
+  - Files: `Services/TenantActivationService.cs`, `ViewModels/CompanyInfoViewModel.cs`, `Services/LicenseService.cs`
+  - Dependencies: T166, T179 · **Size: M**
+  - Verify: 2026-12-22 — against the real API: a PC with a local company registers it under its own GUIDs and keeps its binding; `company_conflict` shows a notice and the app keeps running; on a fresh install the branch made in the console arrives with the next refresh. `EnsureRegisteredAsync` is unchanged for tenants that are not migrated.
+
+- [x] **T181: license screen and release**
+  - **Description:** License tab shows branch, updates-until, trial, cloud and AribLink slots, with "Refresh now" and "Release this PC".
+  - Acceptance:
+    - [x] Release needs confirmation and a connection, clears the local lease only after the server accepts, then opens the activation screen
+    - [x] The release limit shows a clear message in both languages
+  - Files: `ViewModels/LicenseInfoViewModel.cs`, its view, `Services/LicenseService.cs`, `Assets/Locales/*`
+  - Dependencies: T179 · **Size: M**
+  - Verify: 2026-12-22 — against the real API: release clears the lease only after the server accepts, `release_limit` shows the date the next one is possible, and the freed slot went to a new PC. The activation screen opens in the same process, without `RestartApplication`. Rendered headless in both languages; dates needed direction marks inside Arabic sentences.
+
+- [x] **T182: in-app updater follows the new rules**
+  - **Description:** The feed sends the lease; the renew state and "Updates included until" use the later of updates and cloud dates.
+  - Acceptance: [x] a lapsed user sees a critical release as installable and later ones as renew · [x] a cloud user never sees the renew state
+  - Files: `Services/Updates/UpdateService.cs`, `ViewModels/UpdateAvailableViewModel.cs`, `ViewModels/UpdatesSettingsViewModel.cs`
+  - Dependencies: T168, T176 · **Size: S**
+  - Verify: 2026-12-22 — `UpdateGateTests`: a lapsed tenant is offered a critical release, later ones show as renew; with cloud there is no renew state. The real feed answered 200 with a lease and 401 without. A remembered renew offer is checked again once the lease includes that version.
+
+- [x] **T183: read-only after the trial**
+  - **Description:** `TrialGate` at the openers that create or change data, plus a `SaveChanges` interceptor as the backstop with a short allow-list (login, sessions, notifications). Review the 64 `ExecuteUpdate`/`ExecuteDelete`/raw-SQL call sites for paths that skip both.
+  - Acceptance:
+    - [x] After the trial: login, viewing, reports, printing, exports and backup work; sale, purchase, payment, product and settings changes are refused with one clear message
+    - [x] Paying and refreshing restores full use without a restart
+    - [x] Paid and legacy installs: the interceptor does nothing
+  - Files: `Services/TrialGate.cs`, `AribONE.Data/Interceptors/ReadOnlyInterceptor.cs`, `ViewModels/WelcomeViewModel.cs`, `App.axaml.cs`, tests
+  - Dependencies: T176 · **Size: M**
+  - Verify: 2026-12-22 — `ReadOnlyInterceptorTests` plus the app's own services on a disposable SQL Server: `SaveChanges`, `ExecuteUpdate`, `ExecuteDelete` and raw SQL are refused, and an open transaction leaves nothing behind; migrations, fiscal calendar, notifications, PIN counters and closing an open shift work; paying restores writing in the same process. AribLink terminals get `license_expired` for create, add and delete, and can still read. Cost per write + read: under 0.05 ms, within the noise. No provider is set in sync-gateway, which builds unchanged. Every write path is listed in the Quiet note `license redesign/read-only - every place that writes`.
+
+- [x] **Checkpoint 16F** — on the local stack: fresh install → trial → trial ends → read-only → invoice paid → full use → second PC → release → new PC. Also: an old build and a new build work on the same tenant
+
+### Group G — migration and rollout
+
+- [ ] **T184: migration dry run**
+  - **Description:** `cmd/migrate-licenses` builds the full plan from Mongo and prints it; writes nothing. Reports PCs to place by hand, tenants getting a pending branch, accounts with no tenant or several, licenses going from unlimited updates to 12 months, suspended or expired licenses, and machine ids used by more than one account.
+  - Acceptance:
+    - [ ] Fixture for each of those cases gives the expected plan
+    - [ ] PC slots are never fewer than active PCs; every branch gets exactly 1 AribLink slot
+    - [ ] Database is identical before and after a run
+  - Files: `cmd/migrate-licenses/main.go`, `internal/migrate/plan.go` + test
+  - Dependencies: T157 · **Size: M**
+
+- [ ] **T185: apply and roll back, per tenant**
+  - Acceptance:
+    - [ ] `--tenant` or `--all`, `--apply` required to write; a second run changes nothing
+    - [ ] Old documents are untouched; `--rollback --tenant` restores the old behaviour
+    - [ ] A tenant that changed since the dry run is replanned, not overwritten
+    - [ ] Existing bills appear as paid invoices and are not applied again
+  - Files: `cmd/migrate-licenses/main.go`, `internal/migrate/apply.go` + test
+  - Dependencies: T161, T167, T184 · **Size: M**
+
+- [ ] **T186: lapsed cloud data**
+  - **Description:** Derive "sync stopped on" and "data kept until" (30 days). Email the owner at 7 days and 1 day left, and show it in the console. Admin lists tenants past the date and deletes with a confirmation through `DropCentralDB`.
+  - Acceptance:
+    - [ ] Each warning is sent once; paying again removes the tenant from the list
+    - [ ] Deletion is refused before the date or when cloud is active
+    - [ ] Trial cloud that was never paid for is covered too, counted from the trial end
+    - [ ] A tenant that renews after deletion is told to run a full resync
+  - Files: `internal/billing/retention.go` + test, `internal/mail/mail.go`, `internal/httpapi/billing_handlers.go`, `admin/src/pages/Overview.tsx`, `console/src/pages/Billing.tsx`
+  - Dependencies: T163 · **Size: M**
+
+- [ ] **T187: rollout** *(every production step needs the owner's go-ahead)*
+  - **Description:** The rollout order in the plan: deploy with the flag off → desktop release → dry run on production → pilot → batches → flag on.
+  - Acceptance:
+    - [ ] Mongo backup taken and test-restored before the first `--apply`
+    - [ ] Pilot runs for an agreed period with an old and a new desktop
+    - [ ] After each batch: no rise in `slot_limit` or `released` answers
+    - [ ] `desktop/ops/rollout-runbook.md` updated, including rollback
+  - Dependencies: all above · **Size: M**
+
+- [ ] **Checkpoint 16 — Phase 16 complete** — every spec success criterion checked and recorded here
